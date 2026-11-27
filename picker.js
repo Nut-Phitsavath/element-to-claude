@@ -1,0 +1,196 @@
+// Runs inside your dev page. Look follows the Chrome DevTools inspect overlay.
+(() => {
+  // Added by the extension's page address, not by a script tag in a project.
+  const startOn = /[?&]auto=1\b/.test(document.currentScript?.src || '');
+  // Gone before React hydrates, so it can't count as a mismatch.
+  document.currentScript?.remove();
+  if (window.__elementToClaude) return;
+  window.__elementToClaude = true;
+
+  const BASE_PORT = 5199;
+  const report = (message) => fetch(`http://127.0.0.1:${BASE_PORT}/log`, { method: 'POST', body: message }).catch(() => {});
+
+  const STYLE_PROPS = ['display', 'position', 'width', 'height', 'margin', 'padding', 'gap', 'flex-direction', 'justify-content', 'align-items', 'grid-template-columns', 'color', 'background-color', 'font-family', 'font-size', 'font-weight', 'line-height', 'text-align', 'border', 'border-radius', 'box-shadow', 'opacity', 'z-index'];
+
+  const host = document.createElement('div');
+  host.setAttribute('data-element-to-claude', '');
+  host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none';
+  const root = host.attachShadow({ mode: 'open' });
+  root.innerHTML = `
+    <style>
+      * { box-sizing: border-box; font: 12px/1.4 ui-monospace, Consolas, Menlo, monospace; }
+      #box { position: fixed; display: none; background: rgba(111, 168, 220, .55); outline: 1px solid #1a73e8; }
+      #label { position: fixed; display: none; max-width: min(420px, calc(100vw - 16px)); padding: 3px 7px; border-radius: 3px; background: #202124; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #toast { position: fixed; right: 12px; bottom: 60px; display: none; max-width: calc(100vw - 24px); padding: 6px 10px; border-radius: 3px; background: #202124; color: #fff; }
+      #toast.error { background: #b3261e; }
+      #toggle { position: fixed; right: 12px; bottom: 12px; height: 40px; padding: 0 12px; display: flex; align-items: center; gap: 8px; border: 1px solid #5f6368; border-radius: 4px; background: #202124; color: #e8eaed; cursor: pointer; pointer-events: auto; }
+      #toggle:hover { background: #3c4043; }
+      #toggle:focus-visible { outline: 2px solid #8ab4f8; outline-offset: 2px; }
+      #toggle[aria-pressed="true"] { background: #1a73e8; border-color: #1a73e8; color: #fff; }
+    </style>
+    <div id="box"></div><div id="label"></div><div id="toast" role="status"></div>
+    <button id="toggle" type="button" aria-pressed="false" title="Alt+Shift+X also works. Shift+click to pick several. Alt+click opens the code.">
+      <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M2.5 10v3.5H6"/><path d="M8 8l6 2-2.5 1.5L10 14z" fill="currentColor"/></svg>
+      <span id="toggle-text">Pick for Claude</span>
+    </button>`;
+  const $ = (id) => root.getElementById(id);
+  const box = $('box');
+  const label = $('label');
+  const toast = $('toast');
+  const toggle = $('toggle');
+
+  const crosshair = new CSSStyleSheet();
+  crosshair.replaceSync('* { cursor: crosshair !important; }');
+
+  let picking = false;
+  let current = null;
+  let toastTimer;
+
+  const isOurs = (e) => e.composedPath().includes(host);
+
+  function describe(el) {
+    let s = el.tagName.toLowerCase();
+    if (el.id) s += `#${el.id}`;
+    else if (typeof el.className === 'string' && el.className.trim()) s += `.${el.className.trim().split(/\s+/).slice(0, 2).join('.')}`;
+    return s;
+  }
+
+  function selectorFor(el) {
+    const parts = [];
+    for (let n = el; n && n.nodeType === 1 && n !== document.documentElement; n = n.parentElement) {
+      if (n.id && document.querySelectorAll(`#${CSS.escape(n.id)}`).length === 1) {
+        parts.unshift(`#${CSS.escape(n.id)}`);
+        break;
+      }
+      const same = n.parentElement ? [...n.parentElement.children].filter((c) => c.tagName === n.tagName) : [n];
+      const tag = n.tagName.toLowerCase();
+      parts.unshift(same.length > 1 ? `${tag}:nth-of-type(${same.indexOf(n) + 1})` : tag);
+    }
+    return parts.join(' > ');
+  }
+
+  // ponytail: reads React's private fiber fields, so this gives nothing outside React and may need updating across majors.
+  // Follows owners (who rendered this) rather than parents, which in Next are mostly its own router internals.
+  // Server components are plain { name, owner } records, client ones are fibers.
+  function reactInfo(el) {
+    for (let n = el; n; n = n.parentElement) {
+      const key = Object.keys(n).find((k) => k.startsWith('__reactFiber$'));
+      const fiber = key && n[key];
+      if (!fiber) continue;
+      const components = [];
+      for (let o = fiber._debugOwner; o && components.length < 8; o = o._debugOwner || o.owner) {
+        const name = o.name || o.type?.displayName || o.type?.name;
+        if (name && !components.includes(name)) components.push(name);
+      }
+      if (!components.length) continue;
+      const s = fiber._debugSource;
+      return { components, source: s ? `${s.fileName}:${s.lineNumber}` : '' };
+    }
+    return { components: [], source: '' };
+  }
+
+  function snapshot(el) {
+    const computed = getComputedStyle(el);
+    const styles = {};
+    for (const p of STYLE_PROPS) styles[p] = computed.getPropertyValue(p);
+    return { url: location.href, selector: selectorFor(el), tag: el.tagName.toLowerCase(), text: (el.innerText || el.textContent || '').slice(0, 500), html: el.outerHTML.slice(0, 8000), styles, ...reactInfo(el) };
+  }
+
+  function say(message, isError) {
+    toast.textContent = message;
+    toast.className = isError ? 'error' : '';
+    toast.style.display = 'block';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (toast.style.display = 'none'), isError ? 6000 : 2500);
+  }
+
+  async function send(el, openCode) {
+    const name = describe(el);
+    if (openCode) say(`Opening the code for ${name}`);
+    try {
+      const { port } = await fetch(`http://127.0.0.1:${BASE_PORT}/target`).then((r) => r.json());
+      const res = await fetch(`http://127.0.0.1:${port}/${openCode ? 'open' : 'pick'}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(snapshot(el)) });
+      if (!res.ok) throw new Error((await res.json()).error || `HTTP ${res.status}`);
+      if (!openCode) say(`Mentioned in Claude: ${name}`);
+      report(`${openCode ? 'opened code for' : 'picked'} ${name}`);
+    } catch (err) {
+      say(`Could not ${openCode ? 'open the code for' : 'mention'} ${name}: ${err.message}`, true);
+      report(`${openCode ? 'open' : 'pick'} failed ${name}: ${err.message}`);
+    }
+  }
+
+  function highlight(el) {
+    current = el;
+    const r = el.getBoundingClientRect();
+    Object.assign(box.style, { display: 'block', left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+    const name = reactInfo(el).components[0];
+    label.textContent = `${describe(el)}  ${Math.round(r.width)}×${Math.round(r.height)}${name ? `  <${name}>` : ''}`;
+    label.style.display = 'block';
+    const h = label.offsetHeight;
+    label.style.left = `${Math.max(8, Math.min(r.left, innerWidth - label.offsetWidth - 8))}px`;
+    label.style.top = `${r.top - h - 6 >= 0 ? r.top - h - 6 : Math.min(r.bottom + 6, innerHeight - h - 8)}px`;
+  }
+
+  function setPicking(on) {
+    picking = on;
+    toggle.setAttribute('aria-pressed', String(on));
+    $('toggle-text').textContent = on ? 'Click, or Alt+click for code (Esc stops)' : 'Pick for Claude';
+    // Not a style attribute on <html>: this can run before React hydrates, and it would count as a mismatch.
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== crosshair).concat(on ? [crosshair] : []);
+    report(`picking ${on ? 'on' : 'off'}`);
+    if (!on) {
+      current = null;
+      box.style.display = label.style.display = 'none';
+    }
+  }
+
+  // Stop the app seeing presses while picking, so a picked link or button does nothing.
+  const swallow = (e) => {
+    if (!picking || isOurs(e)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  };
+  for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'dblclick', 'submit']) addEventListener(type, swallow, true);
+
+  addEventListener('mousemove', (e) => {
+    if (!picking || isOurs(e)) return;
+    const el = e.target;
+    if (el instanceof Element && el !== current) highlight(el);
+  }, true);
+
+  addEventListener('click', (e) => {
+    if (!picking || isOurs(e)) return;
+    swallow(e);
+    const el = e.target instanceof Element ? e.target : current;
+    if (!el) return;
+    if (!e.shiftKey) setPicking(false);
+    send(el, e.altKey);
+  }, true);
+
+  addEventListener('keydown', (e) => {
+    if (e.altKey && e.shiftKey && e.code === 'KeyX') {
+      e.preventDefault();
+      setPicking(!picking);
+    } else if (e.key === 'Escape' && picking) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setPicking(false);
+    }
+  }, true);
+
+  addEventListener('scroll', () => current && highlight(current), { capture: true, passive: true });
+  toggle.addEventListener('click', () => setPicking(!picking));
+
+  document.documentElement.appendChild(host);
+  report(`picker loaded on ${location.href}`);
+
+  // On when the page first opens, since opening it means you want to pick. A refresh shouldn't re-arm it.
+  let alreadyStarted = false;
+  try {
+    alreadyStarted = sessionStorage.getItem('elementToClaudeStarted') === '1';
+    sessionStorage.setItem('elementToClaudeStarted', '1');
+  } catch {
+    // Blocked storage only means it can start on again after a refresh.
+  }
+  if (startOn && !alreadyStarted) setPicking(true);
+})();

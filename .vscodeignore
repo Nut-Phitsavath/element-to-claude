@@ -1,0 +1,6 @@
+*.test.js
+*.vsix
+playground/**
+.vscode/**
+docs/**
+.gitignore

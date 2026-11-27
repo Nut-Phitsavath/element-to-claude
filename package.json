@@ -1,0 +1,37 @@
+{
+  "name": "element-to-claude",
+  "displayName": "Element to Claude",
+  "description": "Click an element on your localhost page to @-mention it in the Claude Code panel.",
+  "version": "0.3.0",
+  "publisher": "local",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "vscode": "^1.94.0"
+  },
+  "main": "./extension.js",
+  "extensionKind": [
+    "ui"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "extensionDependencies": [
+    "anthropic.claude-code"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "elementToClaude.open",
+        "title": "Element to Claude: Open Dev Server with Picker"
+      },
+      {
+        "command": "elementToClaude.copyScriptTag",
+        "title": "Element to Claude: Copy Script Tag"
+      }
+    ]
+  },
+  "scripts": {
+    "test": "node --test core.test.js proxy.test.js"
+  }
+}
