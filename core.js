@@ -89,7 +89,7 @@ function pickFileName(p, now = new Date()) {
   return `${stamp}-${tag}.md`;
 }
 
-// shortcut: a name search finds the component's declaration, not the clicked element's line. React 19 has no _debugSource; reading _debugStack through the dev server's source maps would give the exact line.
+// The fallback when no exact line is known: finds where the component is declared, not the clicked element's line.
 function findComponent(components, files) {
   for (const name of components) {
     // Names come from the page, so only plain identifiers may reach a RegExp.
@@ -108,4 +108,14 @@ function findComponent(components, files) {
 // Build folders can have any name (Next here writes to .next-editor), and their bundles declare the same components.
 const isProjectSource = (relativePath) => !relativePath.split(/[\\/]/).some((part) => part.startsWith('.') || ['node_modules', 'dist', 'build', 'out'].includes(part));
 
-module.exports = { isAllowedOrigin, isAllowedHost, parsePick, renderSnapshot, pickFileName, chooseTarget, cleanLogLine, findComponent, isProjectSource };
+// "src/App.svelte:12:5", "C:\app\Badge.jsx:3" or a bare "src/Card.vue" as the picker sends it, from React 18, Vue or Svelte.
+function parseSource(source) {
+  const m = /^(.+?)(?::(\d+)(?::(\d+))?)?$/.exec(source || '');
+  return m ? { path: m[1], line: m[2] ? Number(m[2]) : null, column: Number(m[3] || 1) } : null;
+}
+
+// Picks older than this are deleted when the extension starts, so the folder doesn't grow forever.
+const PICK_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const oldPicks = (files, now) => files.filter((f) => f.name.endsWith('.md') && now - f.mtimeMs > PICK_MAX_AGE_MS).map((f) => f.name);
+
+module.exports = { isAllowedOrigin, isAllowedHost, parsePick, renderSnapshot, pickFileName, chooseTarget, cleanLogLine, findComponent, isProjectSource, parseSource, oldPicks };

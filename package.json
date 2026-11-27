@@ -1,11 +1,40 @@
 {
   "name": "element-to-claude",
   "displayName": "Element to Claude",
-  "description": "Click an element on your localhost page to @-mention it in the Claude Code panel.",
-  "version": "0.4.0",
-  "publisher": "local",
-  "private": true,
-  "license": "UNLICENSED",
+  "description": "Click any element on your localhost page to @-mention it, with its source line, in the Claude Code panel. Works with React, Vue and Svelte.",
+  "version": "0.5.0",
+  "publisher": "nut-phitsavath",
+  "license": "MIT",
+  "icon": "icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Nut-Phitsavath/element-to-claude"
+  },
+  "bugs": {
+    "url": "https://github.com/Nut-Phitsavath/element-to-claude/issues"
+  },
+  "homepage": "https://github.com/Nut-Phitsavath/element-to-claude#readme",
+  "categories": [
+    "AI",
+    "Other"
+  ],
+  "keywords": [
+    "claude",
+    "claude code",
+    "element picker",
+    "inspect",
+    "react",
+    "vue",
+    "svelte",
+    "next.js",
+    "vite",
+    "cursor",
+    "devtools"
+  ],
+  "galleryBanner": {
+    "color": "#202124",
+    "theme": "dark"
+  },
   "engines": {
     "vscode": "^1.94.0"
   },
@@ -32,6 +61,9 @@
     ]
   },
   "scripts": {
-    "test": "node --test core.test.js proxy.test.js sourcemap.test.js"
+    "test": "node --test core.test.js proxy.test.js sourcemap.test.js server.test.js",
+    "package": "npx @vscode/vsce package",
+    "publish:vscode": "npx @vscode/vsce publish",
+    "publish:openvsx": "npx ovsx publish"
   }
 }

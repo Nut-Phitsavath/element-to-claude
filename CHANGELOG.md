@@ -1,0 +1,20 @@
+# Changelog
+
+## 0.5.0
+
+- Vue and Svelte: picks name the component file, and Svelte picks the exact template line.
+- React 18: Alt+click opens the exact JSX line, not just the component.
+- HTTPS dev servers work, including ones with self-signed certificates.
+- If the Claude panel can't be reached, the pick is still saved and its @-mention is copied for you to paste.
+- Picks older than a week are deleted from `.element-picks/` when the editor starts.
+- The status bar button only shows in projects with a `package.json`.
+- Faster repeat picks in large projects: source files are read once and kept up to date.
+- The picker still loads when another app holds port 5199.
+
+## 0.4.0
+
+- React 19: picks and Alt+click use the exact JSX line, found through React's debug stack and the dev server's source maps.
+
+## 0.3.0
+
+- First public build: pick an element on a localhost page and it becomes an @-mention in the Claude Code panel.

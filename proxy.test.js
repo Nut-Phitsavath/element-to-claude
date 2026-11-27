@@ -3,7 +3,10 @@ const assert = require('node:assert');
 const http = require('http');
 const net = require('net');
 const zlib = require('zlib');
-const { startProxy, findOpenPorts } = require('./proxy');
+const https = require('https');
+const fs = require('fs');
+const path = require('path');
+const { startProxy, findOpenPorts, isHttps } = require('./proxy');
 
 const SCRIPT = 'http://127.0.0.1:5199/picker.js';
 const TAG = `<script src="${SCRIPT}"></script>`;
@@ -13,7 +16,7 @@ async function setup(t, handler) {
   const upstream = http.createServer(handler);
   await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
   const targetPort = upstream.address().port;
-  const proxy = await startProxy({ targetPort, scriptUrl: SCRIPT, port: 0 });
+  const proxy = await startProxy({ targetPort, scriptUrl: () => SCRIPT, port: 0 });
   const url = `http://127.0.0.1:${proxy.port}`;
   t.after(() => {
     proxy.server.close();
@@ -162,7 +165,7 @@ test('if the wanted port is taken, another one is used', async (t) => {
   const blocker = http.createServer();
   await new Promise((r) => blocker.listen(0, '127.0.0.1', r));
   const wanted = blocker.address().port;
-  const proxy = await startProxy({ targetPort: 1, scriptUrl: SCRIPT, port: wanted });
+  const proxy = await startProxy({ targetPort: 1, scriptUrl: () => SCRIPT, port: wanted });
   t.after(() => { blocker.close(); proxy.server.close(); });
   assert.notEqual(proxy.port, wanted);
 });
@@ -177,4 +180,37 @@ test('findOpenPorts lists only ports something is listening on', async (t) => {
   await new Promise((r) => c.close(r));
   t.after(() => s.close());
   assert.deepEqual(await findOpenPorts([closed, open]), [open]);
+});
+
+// Test-only self-signed certificate, like the ones dev servers make for themselves.
+const CERT = { key: fs.readFileSync(path.join(__dirname, 'fixtures/localhost-key.pem')), cert: fs.readFileSync(path.join(__dirname, 'fixtures/localhost-cert.pem')) };
+
+test('an https dev server with a self-signed certificate still gets the picker', async (t) => {
+  const upstream = https.createServer(CERT, html(PAGE));
+  await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
+  const proxy = await startProxy({ targetPort: upstream.address().port, scriptUrl: () => SCRIPT, port: 0, secure: true });
+  t.after(() => { proxy.server.close(); upstream.close(); upstream.closeAllConnections(); });
+  const body = await (await fetch(`http://127.0.0.1:${proxy.port}`, { headers: { 'Sec-Fetch-Dest': 'document' } })).text();
+  assert.ok(body.includes(TAG));
+});
+
+test('isHttps tells an https dev server from a plain one', async (t) => {
+  const secure = https.createServer(CERT, (req, res) => res.end());
+  const plain = http.createServer((req, res) => res.end());
+  await new Promise((r) => secure.listen(0, '127.0.0.1', r));
+  await new Promise((r) => plain.listen(0, '127.0.0.1', r));
+  t.after(() => { secure.close(); plain.close(); secure.closeAllConnections(); plain.closeAllConnections(); });
+  assert.equal(await isHttps(secure.address().port), true);
+  assert.equal(await isHttps(plain.address().port), false);
+});
+
+test('the script address is read for each page, so a port change reaches new pages', async (t) => {
+  let scriptPort = 5199;
+  const upstream = http.createServer(html(PAGE));
+  await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
+  const proxy = await startProxy({ targetPort: upstream.address().port, scriptUrl: () => `http://127.0.0.1:${scriptPort}/picker.js`, port: 0 });
+  t.after(() => { proxy.server.close(); upstream.close(); upstream.closeAllConnections(); });
+  scriptPort = 5203;
+  const body = await (await fetch(`http://127.0.0.1:${proxy.port}`, { headers: { 'Sec-Fetch-Dest': 'document' } })).text();
+  assert.ok(body.includes('127.0.0.1:5203/picker.js'));
 });

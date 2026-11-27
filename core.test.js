@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { isAllowedOrigin, isAllowedHost, parsePick, renderSnapshot, pickFileName, chooseTarget, cleanLogLine, findComponent, isProjectSource } = require('./core');
+const { isAllowedOrigin, isAllowedHost, parsePick, renderSnapshot, pickFileName, chooseTarget, cleanLogLine, findComponent, isProjectSource, parseSource, oldPicks } = require('./core');
 
 const valid = { url: 'http://localhost:3000/', selector: 'main > button.save', tag: 'button', text: 'Save', html: '<button class="save">Save</button>', styles: { color: 'red' }, components: ['SaveButton'], source: null };
 
@@ -141,4 +141,22 @@ test('findComponent returns null with nothing to look for', () => {
 test('isProjectSource keeps your code and drops build output, whatever the build folder is called', () => {
   for (const p of ['components/Header.tsx', 'app/(site)/page.tsx', 'src/out-of-stock.tsx', 'app\\page.tsx']) assert.ok(isProjectSource(p), p);
   for (const p of ['.next/server/a.js', '.next-editor/dev/chunks/a.js', '.turbo/a.js', 'node_modules/next/a.js', 'packages/web/.next/a.js', 'packages\\web\\dist\\a.js', 'build/a.js', 'out/a.js']) assert.ok(!isProjectSource(p), p);
+});
+
+test('parseSource reads file, line and optional column, Windows paths included', () => {
+  assert.deepEqual(parseSource('src/App.svelte:12:5'), { path: 'src/App.svelte', line: 12, column: 5 });
+  assert.deepEqual(parseSource('C:\app\src\Badge.jsx:3'), { path: 'C:\app\src\Badge.jsx', line: 3, column: 1 });
+  assert.deepEqual(parseSource('src/Card.vue'), { path: 'src/Card.vue', line: null, column: 1 });
+  assert.equal(parseSource(''), null);
+});
+
+test('oldPicks lists only pick files older than a week', () => {
+  const now = Date.UTC(2026, 10, 27);
+  const day = 24 * 60 * 60 * 1000;
+  const files = [
+    { name: 'old.md', mtimeMs: now - 8 * day },
+    { name: 'new.md', mtimeMs: now - 1 * day },
+    { name: '.gitignore', mtimeMs: now - 30 * day },
+  ];
+  assert.deepEqual(oldPicks(files, now), ['old.md']);
 });

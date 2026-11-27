@@ -1,14 +1,19 @@
 // Runs inside your dev page. Look follows the Chrome DevTools inspect overlay.
 (() => {
+  const src = document.currentScript?.src || '';
   // Added by the extension's page address, not by a script tag in a project.
-  const startOn = /[?&]auto=1\b/.test(document.currentScript?.src || '');
+  const startOn = /[?&]auto=1\b/.test(src);
   // Gone before React hydrates, so it can't count as a mismatch.
   document.currentScript?.remove();
   if (window.__elementToClaude) return;
   window.__elementToClaude = true;
 
   const BASE_PORT = 5199;
-  const report = (message) => fetch(`http://127.0.0.1:${BASE_PORT}/log`, { method: 'POST', body: message }).catch(() => {});
+  // The extension's page address names its window's port. BASE_PORT covers script tags in projects, and windows that moved port since.
+  const OWN_PORT = Number(/[?&]port=(\d+)/.exec(src)?.[1]) || BASE_PORT;
+  const api = (path, init) =>
+    fetch(`http://127.0.0.1:${OWN_PORT}${path}`, init).catch((err) => (OWN_PORT === BASE_PORT ? Promise.reject(err) : fetch(`http://127.0.0.1:${BASE_PORT}${path}`, init)));
+  const report = (message) => api('/log', { method: 'POST', body: message }).catch(() => {});
 
   const STYLE_PROPS = ['display', 'position', 'width', 'height', 'margin', 'padding', 'gap', 'flex-direction', 'justify-content', 'align-items', 'grid-template-columns', 'color', 'background-color', 'font-family', 'font-size', 'font-weight', 'line-height', 'text-align', 'border', 'border-radius', 'box-shadow', 'opacity', 'z-index'];
 
@@ -90,11 +95,43 @@
     return { components: [], source: '', stack: '' };
   }
 
+  // Svelte dev builds put the template location on each element. Svelte 4 counts lines from 0 and also records `char`; Svelte 5 counts from 1.
+  function svelteInfo(el) {
+    for (let n = el; n; n = n.parentElement) {
+      const loc = n.__svelte_meta?.loc;
+      if (!loc?.file) continue;
+      const name = loc.file.split(/[\\/]/).pop().replace(/\.svelte$/, '');
+      return { components: [name], source: `${loc.file}:${loc.line + ('char' in loc ? 1 : 0)}:${loc.column + 1}`, stack: '' };
+    }
+    return null;
+  }
+
+  // Vue keeps the owning component on each element. In dev its type knows the .vue file, but not the line.
+  function vueInfo(el) {
+    for (let n = el; n; n = n.parentElement) {
+      let c = n.__vueParentComponent;
+      if (!c) continue;
+      const file = c.type?.__file || '';
+      const components = [];
+      for (; c && components.length < 8; c = c.parent) {
+        const name = c.type?.__name || c.type?.name;
+        if (name && !components.includes(name)) components.push(name);
+      }
+      return { components, source: file, stack: '' };
+    }
+    return null;
+  }
+
+  function frameworkInfo(el) {
+    const react = reactInfo(el);
+    return react.components.length ? react : svelteInfo(el) || vueInfo(el) || react;
+  }
+
   function snapshot(el) {
     const computed = getComputedStyle(el);
     const styles = {};
     for (const p of STYLE_PROPS) styles[p] = computed.getPropertyValue(p);
-    return { url: location.href, selector: selectorFor(el), tag: el.tagName.toLowerCase(), text: (el.innerText || el.textContent || '').slice(0, 500), html: el.outerHTML.slice(0, 8000), styles, ...reactInfo(el) };
+    return { url: location.href, selector: selectorFor(el), tag: el.tagName.toLowerCase(), text: (el.innerText || el.textContent || '').slice(0, 500), html: el.outerHTML.slice(0, 8000), styles, ...frameworkInfo(el) };
   }
 
   function say(message, isError) {
@@ -109,7 +146,7 @@
     const name = describe(el);
     if (openCode) say(`Opening the code for ${name}`);
     try {
-      const { port } = await fetch(`http://127.0.0.1:${BASE_PORT}/target`).then((r) => r.json());
+      const { port } = await api('/target').then((r) => r.json());
       const res = await fetch(`http://127.0.0.1:${port}/${openCode ? 'open' : 'pick'}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(snapshot(el)) });
       if (!res.ok) throw new Error((await res.json()).error || `HTTP ${res.status}`);
       if (!openCode) say(`Mentioned in Claude: ${name}`);
@@ -124,7 +161,7 @@
     current = el;
     const r = el.getBoundingClientRect();
     Object.assign(box.style, { display: 'block', left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
-    const name = reactInfo(el).components[0];
+    const name = frameworkInfo(el).components[0];
     label.textContent = `${describe(el)}  ${Math.round(r.width)}×${Math.round(r.height)}${name ? `  <${name}>` : ''}`;
     label.style.display = 'block';
     const h = label.offsetHeight;

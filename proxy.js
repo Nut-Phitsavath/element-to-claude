@@ -1,7 +1,9 @@
 // Sits between the browser and the dev server and adds the picker to each page,
 // so no project has to be edited. No vscode import, so proxy.test.js runs under plain node.
 const http = require('http');
+const https = require('https');
 const net = require('net');
+const tls = require('tls');
 const { isAllowedHost } = require('./core');
 
 const BLOCKING_HEADERS = ['content-security-policy', 'content-security-policy-report-only', 'x-frame-options'];
@@ -44,17 +46,19 @@ function rewriteLocation(location, targetPort, proxyHost) {
   return location;
 }
 
-function startProxy({ targetPort, scriptUrl, port }) {
-  const targetOrigin = `http://localhost:${targetPort}`;
-  const tag = `<script src="${scriptUrl}"></script>`;
+// scriptUrl is a function: the extension's port can change while the proxy runs.
+// Dev certificates are self-signed, so an https dev server is used without checking its certificate.
+function startProxy({ targetPort, scriptUrl, port, secure = false }) {
+  const targetOrigin = `${secure ? 'https' : 'http'}://localhost:${targetPort}`;
+  const tlsOptions = secure ? { rejectUnauthorized: false } : {};
 
   const server = http.createServer((req, res) => {
     if (!isAllowedHost(req.headers.host)) {
       res.writeHead(403);
       return res.end('Forbidden');
     }
-    const out = http.request(
-      { host: 'localhost', port: targetPort, method: req.method, path: req.url, headers: toTargetHeaders(req.headers, targetOrigin) },
+    const out = (secure ? https : http).request(
+      { host: 'localhost', port: targetPort, method: req.method, path: req.url, headers: toTargetHeaders(req.headers, targetOrigin), ...tlsOptions },
       (upstream) => {
         const headers = { ...upstream.headers };
         for (const h of BLOCKING_HEADERS) delete headers[h];
@@ -64,7 +68,7 @@ function startProxy({ targetPort, scriptUrl, port }) {
         res.writeHead(upstream.statusCode, upstream.statusMessage, headers);
         // Appended at the end so streamed pages keep streaming and the doctype stays first.
         upstream.pipe(res, { end: !inject });
-        if (inject) upstream.on('end', () => res.end(tag));
+        if (inject) upstream.on('end', () => res.end(`<script src="${scriptUrl()}"></script>`));
         upstream.on('error', () => res.destroy());
       },
     );
@@ -82,7 +86,7 @@ function startProxy({ targetPort, scriptUrl, port }) {
     const headers = toTargetHeaders(req.headers, targetOrigin);
     delete headers['accept-encoding'];
     const lines = Object.entries(headers).flatMap(([k, v]) => (Array.isArray(v) ? v : [v]).map((x) => `${k}: ${x}`));
-    const upstream = net.connect({ host: 'localhost', port: targetPort }, () => {
+    const upstream = (secure ? tls : net).connect({ host: 'localhost', port: targetPort, ...tlsOptions }, () => {
       upstream.write(`${req.method} ${req.url} HTTP/1.1\r\n${lines.join('\r\n')}\r\n\r\n`);
       if (head.length) upstream.write(head);
       upstream.pipe(socket);
@@ -120,9 +124,23 @@ function isOpen(port) {
   });
 }
 
+// A TLS handshake only completes against an https server; a plain one answers garbage or hangs up.
+function isHttps(port) {
+  return new Promise((resolve) => {
+    const s = tls.connect({ host: 'localhost', port, rejectUnauthorized: false, timeout: 500 });
+    const done = (result) => {
+      s.destroy();
+      resolve(result);
+    };
+    s.once('secureConnect', () => done(true));
+    s.once('error', () => done(false));
+    s.once('timeout', () => done(false));
+  });
+}
+
 async function findOpenPorts(ports) {
   const open = await Promise.all(ports.map(isOpen));
   return ports.filter((_, i) => open[i]);
 }
 
-module.exports = { startProxy, findOpenPorts };
+module.exports = { startProxy, findOpenPorts, isHttps };
