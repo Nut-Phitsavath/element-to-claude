@@ -38,6 +38,7 @@ function parsePick(raw) {
     styles,
     components: (Array.isArray(raw.components) ? raw.components : []).filter((c) => typeof c === 'string').slice(0, 8).map((c) => oneLine(c, 80)),
     source: oneLine(raw.source, 300),
+    stack: typeof raw.stack === 'string' ? raw.stack.slice(0, 4000) : '',
   };
 }
 

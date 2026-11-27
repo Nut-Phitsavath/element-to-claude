@@ -2,7 +2,7 @@
   "name": "element-to-claude",
   "displayName": "Element to Claude",
   "description": "Click an element on your localhost page to @-mention it in the Claude Code panel.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "local",
   "private": true,
   "license": "UNLICENSED",
@@ -32,6 +32,6 @@
     ]
   },
   "scripts": {
-    "test": "node --test core.test.js proxy.test.js"
+    "test": "node --test core.test.js proxy.test.js sourcemap.test.js"
   }
 }

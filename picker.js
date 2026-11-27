@@ -84,9 +84,10 @@
       }
       if (!components.length) continue;
       const s = fiber._debugSource;
-      return { components, source: s ? `${s.fileName}:${s.lineNumber}` : '' };
+      // React 19 dropped _debugSource; _debugStack says where this element's JSX ran, which the extension maps back to the source line.
+      return { components, source: s ? `${s.fileName}:${s.lineNumber}` : '', stack: fiber._debugStack?.stack || '' };
     }
-    return { components: [], source: '' };
+    return { components: [], source: '', stack: '' };
   }
 
   function snapshot(el) {

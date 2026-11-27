@@ -3,4 +3,6 @@
 playground/**
 .vscode/**
 docs/**
+fixtures/**
+.element-picks/**
 .gitignore

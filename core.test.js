@@ -22,6 +22,12 @@ test('parsePick keeps known fields and drops the rest', () => {
   assert.equal(p.path, undefined);
 });
 
+test('parsePick keeps the React creation stack as a string, capped', () => {
+  assert.equal(parsePick({ ...valid, stack: 'Error\n    at A (http://localhost:5173/a.jsx:1:1)' }).stack, 'Error\n    at A (http://localhost:5173/a.jsx:1:1)');
+  assert.equal(parsePick({ ...valid, stack: 'x'.repeat(9000) }).stack.length, 4000);
+  assert.equal(parsePick({ ...valid, stack: { evil: true } }).stack, '');
+});
+
 test('parsePick rejects a pick with no selector', () => {
   assert.throws(() => parsePick({ ...valid, selector: 42 }));
   assert.throws(() => parsePick(null));

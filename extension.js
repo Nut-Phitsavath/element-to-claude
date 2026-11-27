@@ -5,6 +5,7 @@ const os = require('os');
 const path = require('path');
 const { isAllowedOrigin, isAllowedHost, parsePick, renderSnapshot, pickFileName, chooseTarget, cleanLogLine, findComponent, isProjectSource } = require('./core');
 const { startProxy, findOpenPorts } = require('./proxy');
+const { parseFrame, findSourceMap, originalPosition, sourcePath, matchWorkspaceFile } = require('./sourcemap');
 
 const BASE_PORT = 5199;
 const PORT_COUNT = 10;
@@ -26,7 +27,56 @@ async function locate(components) {
   return findComponent(components, files);
 }
 
+async function fetchText(url) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(3000) });
+  if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+  return res.text();
+}
+
+const CANCELLED = Symbol('cancelled');
+
+// The picked element's JSX line, from React's creation stack and the dev server's source map.
+// null means fall back to the component-name search. Only asks which file when `ask` is set.
+async function resolveSource(pick, ask) {
+  const frame = parseFrame(pick.stack);
+  if (!frame) return null;
+  try {
+    const found = findSourceMap(await fetchText(frame.url), frame.url);
+    if (!found) return null;
+    const map = found.map || JSON.parse(await fetchText(found.url));
+    const pos = originalPosition(map, frame.line, frame.column);
+    if (!pos) return null;
+    const rel = sourcePath(pos.source, pos.sourceRoot, found.url || frame.url);
+    const glob = `**/${path.posix.basename(rel).replace(/[[\]{}*?]/g, '[$&]')}`;
+    const uris = await vscode.workspace.findFiles(glob, '**/node_modules/**');
+    const files = matchWorkspaceFile(rel, uris.map((u) => u.fsPath));
+    if (!files.length) return null;
+    let file = files[0];
+    if (files.length > 1) {
+      if (!ask) return null;
+      const labels = files.map((f) => vscode.workspace.asRelativePath(f));
+      const chosen = await vscode.window.showQuickPick(labels, { placeHolder: `${rel} matches several files` });
+      if (!chosen) return CANCELLED;
+      file = files[labels.indexOf(chosen)];
+    }
+    return { file, line: pos.line, column: pos.column };
+  } catch (err) {
+    log.appendLine(`source map lookup failed, using the component name instead: ${err.message}`);
+    return null;
+  }
+}
+
+function openAt(file, line, column) {
+  const at = new vscode.Position(line - 1, Math.max(0, column - 1));
+  // A browser or Claude tab stays visible: the code opens beside it, not over it.
+  const inEditor = vscode.window.tabGroups.activeTabGroup.activeTab?.input instanceof vscode.TabInputText;
+  return vscode.window.showTextDocument(vscode.Uri.file(file), { preview: true, selection: new vscode.Range(at, at), viewColumn: inEditor ? vscode.ViewColumn.Active : vscode.ViewColumn.Beside });
+}
+
 async function openCode(pick) {
+  const exact = await resolveSource(pick, true);
+  if (exact === CANCELLED) return;
+  if (exact) return openAt(exact.file, exact.line, exact.column);
   const found = await locate(pick.components);
   if (!found) throw new Error(pick.components.length ? `${pick.components.join(', ')} not found in this project` : 'no React component found here');
   let { path: file, line } = found.matches[0];
@@ -36,14 +86,31 @@ async function openCode(pick) {
     if (!chosen) return;
     ({ path: file, line } = chosen.match);
   }
-  const at = new vscode.Position(line - 1, 0);
-  // A browser or Claude tab stays visible: the code opens beside it, not over it.
-  const inEditor = vscode.window.tabGroups.activeTabGroup.activeTab?.input instanceof vscode.TabInputText;
-  await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: true, selection: new vscode.Range(at, at), viewColumn: inEditor ? vscode.ViewColumn.Active : vscode.ViewColumn.Beside });
+  await openAt(file, line, 1);
+}
+
+const samePath = (a, b) => typeof a === 'string' && a.toLowerCase() === b.toLowerCase();
+
+// insertAtMention only reads the active editor, so the file is shown for a moment, and closed again if we opened it.
+async function mentionFile(file, line) {
+  const wasOpen = vscode.window.tabGroups.all.some((g) => g.tabs.some((t) => samePath(t.input?.uri?.fsPath, file)));
+  const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+  const selection = line ? new vscode.Range(line - 1, 0, line - 1, doc.lineAt(line - 1).text.length) : undefined;
+  await vscode.window.showTextDocument(doc, { preview: true, preserveFocus: false, selection });
+  await vscode.commands.executeCommand('claude-vscode.insertAtMention');
+  if (wasOpen) return;
+  // By path, never "close active": the Claude panel can itself be the active tab.
+  for (const group of vscode.window.tabGroups.all) {
+    for (const tab of group.tabs) {
+      if (samePath(tab.input?.uri?.fsPath, file)) await vscode.window.tabGroups.close(tab);
+    }
+  }
 }
 
 async function mention(pick) {
-  if (!pick.source) {
+  const exact = await resolveSource(pick, false);
+  if (exact) pick.source = `${vscode.workspace.asRelativePath(exact.file)}:${exact.line}`;
+  else if (!pick.source) {
     // The mention still goes through without a source line.
     const found = await locate(pick.components).catch(() => null);
     if (found) pick.source = found.matches.slice(0, 5).map((m) => `${vscode.workspace.asRelativePath(m.path)}:${m.line}`).join(' or ');
@@ -55,15 +122,8 @@ async function mention(pick) {
   const file = path.join(dir, pickFileName(pick));
   fs.writeFileSync(file, renderSnapshot(pick));
 
-  // ponytail: insertAtMention only reads the active editor, so the file has to be opened for a moment.
-  const editor = await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: true, preserveFocus: false });
-  await vscode.commands.executeCommand('claude-vscode.insertAtMention');
-  // By path, never "close active": the Claude panel can itself be the active tab.
-  for (const group of vscode.window.tabGroups.all) {
-    for (const tab of group.tabs) {
-      if (tab.input?.uri?.fsPath === editor.document.uri.fsPath) await vscode.window.tabGroups.close(tab);
-    }
-  }
+  if (exact) await mentionFile(exact.file, exact.line);
+  await mentionFile(file);
   await vscode.commands.executeCommand('claude-vscode.focus');
 }
 
