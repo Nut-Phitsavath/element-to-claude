@@ -39,7 +39,8 @@ async function locate(components) {
 }
 
 async function fetchText(url) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(3000) });
+  // No redirects: a localhost URL must not lead the extension to another host.
+  const res = await fetch(url, { signal: AbortSignal.timeout(3000), redirect: 'error' });
   if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
   return res.text();
 }
@@ -138,11 +139,13 @@ let flash = null;
 let flashTimer;
 
 async function openAt(file, line, column, length = 0) {
-  const at = new vscode.Position(line - 1, Math.max(0, column - 1));
-  const selection = new vscode.Range(at, at.translate(0, length));
+  const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+  // A stale build can point past the end of an edited file: the position is kept inside it.
+  const at = doc.validatePosition(new vscode.Position(Math.max(0, line - 1), Math.max(0, column - 1)));
+  const selection = doc.validateRange(new vscode.Range(at, at.translate(0, length)));
   // A browser or Claude tab stays visible: the code opens beside it, not over it.
   const inEditor = vscode.window.tabGroups.activeTabGroup.activeTab?.input instanceof vscode.TabInputText;
-  const editor = await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: true, selection, viewColumn: inEditor ? vscode.ViewColumn.Active : vscode.ViewColumn.Beside });
+  const editor = await vscode.window.showTextDocument(doc, { preview: true, selection, viewColumn: inEditor ? vscode.ViewColumn.Active : vscode.ViewColumn.Beside });
   // Centred, so a value far along a long one-line rule is on screen too.
   editor.revealRange(selection, vscode.TextEditorRevealType.InCenter);
   if (!flash) return editor;
@@ -204,7 +207,9 @@ async function openCode(pick) {
     return;
   }
   const found = await locate(pick.components);
-  if (!found) throw new Error(pick.components.length ? `${pick.components.join(', ')} not found in this project` : 'no component found here');
+  // Names come from the page: only plain identifiers go into the message.
+  const names = pick.components.filter((c) => /^[A-Za-z_]\w*$/.test(c));
+  if (!found) throw new Error(names.length ? `${names.join(', ')} not found in this project` : 'no component found here');
   let { path: file, line } = found.matches[0];
   if (found.matches.length > 1) {
     const items = found.matches.map((m) => ({ label: vscode.workspace.asRelativePath(m.path), description: `line ${m.line}`, match: m }));
@@ -228,7 +233,7 @@ const samePath = (a, b) => typeof a === 'string' && a.toLowerCase() === b.toLowe
 async function mentionFile(file, line) {
   const wasOpen = vscode.window.tabGroups.all.some((g) => g.tabs.some((t) => samePath(t.input?.uri?.fsPath, file)));
   const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
-  const selection = line ? new vscode.Range(line - 1, 0, line - 1, doc.lineAt(line - 1).text.length) : undefined;
+  const selection = line ? doc.lineAt(Math.min(line, doc.lineCount) - 1).range : undefined;
   await vscode.window.showTextDocument(doc, { preview: true, preserveFocus: false, selection });
   try {
     await vscode.commands.executeCommand('claude-vscode.insertAtMention');
@@ -312,13 +317,18 @@ async function openInBrowser(url) {
 async function openWithPicker() {
   const targetPort = await chooseDevPort();
   if (!targetPort) return;
+  const secure = await isHttps(targetPort);
+  // A dev server restarted with https switched on or off needs a new proxy.
+  if (proxies.has(targetPort) && proxies.get(targetPort).secure !== secure) {
+    proxies.get(targetPort).server.close();
+    proxies.delete(targetPort);
+  }
   if (!proxies.has(targetPort)) {
-    const secure = await isHttps(targetPort);
     // The page is told this window's port, so a foreign app holding BASE_PORT doesn't hide the picker.
     const scriptUrl = () => `http://127.0.0.1:${port || BASE_PORT}/picker.js?auto=1&port=${port || BASE_PORT}`;
     // Same dev port, same picker address, so saved browser data survives between uses.
     const proxy = await startProxy({ targetPort, scriptUrl, port: targetPort + 2300, secure });
-    proxies.set(targetPort, proxy);
+    proxies.set(targetPort, { ...proxy, secure });
     log.appendLine(`picker address localhost:${proxy.port} in front of ${secure ? 'https' : 'http'}://localhost:${targetPort}`);
   }
   await openInBrowser(`http://localhost:${proxies.get(targetPort).port}/`);

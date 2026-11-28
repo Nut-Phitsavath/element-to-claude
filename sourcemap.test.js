@@ -85,6 +85,13 @@ test('matchWorkspaceFile drops leading segments until a file matches', () => {
   assert.deepStrictEqual(matchWorkspaceFile('src/other/Nope.jsx', files), []);
 });
 
+test('matchWorkspaceFile never matches on the file name alone, so a file outside the workspace does not open a namesake', () => {
+  const files = ['D:\\mono\\apps\\web\\components\\Button.tsx'];
+  assert.deepStrictEqual(matchWorkspaceFile('packages/ui/src/Button.tsx', files), []);
+  // A bare name from the page (a stylesheet linked as /styles.css) can still match.
+  assert.deepStrictEqual(matchWorkspaceFile('styles.css', ['D:\\site\\styles.css']), ['D:\\site\\styles.css']);
+});
+
 test('matchWorkspaceFile returns every file when the path is ambiguous', () => {
   const files = ['/ws/app-a/src/App.jsx', '/ws/app-b/src/App.jsx'];
   assert.deepStrictEqual(matchWorkspaceFile('src/App.jsx', files), files);

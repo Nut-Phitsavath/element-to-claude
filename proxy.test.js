@@ -214,3 +214,32 @@ test('the script address is read for each page, so a port change reaches new pag
   const body = await (await fetch(`http://127.0.0.1:${proxy.port}`, { headers: { 'Sec-Fetch-Dest': 'document' } })).text();
   assert.ok(body.includes('127.0.0.1:5203/picker.js'));
 });
+
+test('a request from another website is refused before it reaches the dev server', async (t) => {
+  let hits = 0;
+  const { url } = await setup(t, (req, res) => { hits++; res.end('ok'); });
+  const res = await fetch(url + '/api/delete', { method: 'POST', headers: { Origin: 'https://evil.example' }, body: 'x' });
+  assert.equal(res.status, 403);
+  assert.equal(hits, 0);
+});
+
+test('a websocket from another website is refused, so live reload cannot be read cross-site', async (t) => {
+  let upgrades = 0;
+  const { upstream, proxy } = await setup(t, (req, res) => res.end());
+  upstream.on('upgrade', (req, socket) => { upgrades++; socket.destroy(); });
+  const reply = await new Promise((resolve) => {
+    const s = net.connect(proxy.port, '127.0.0.1', () => s.write('GET /_next/webpack-hmr HTTP/1.1\r\nHost: localhost:' + proxy.port + '\r\nOrigin: https://evil.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n'));
+    let data = '';
+    s.on('data', (d) => (data += d));
+    s.on('close', () => resolve(data));
+  });
+  assert.equal(reply, '');
+  assert.equal(upgrades, 0);
+});
+
+test('a referer from another website is passed on as it is, not dressed up as the dev server', async (t) => {
+  let seen;
+  const { url } = await setup(t, (req, res) => { seen = req.headers.referer; res.end(); });
+  await fetch(url + '/page', { headers: { Referer: 'https://evil.example/attack' } });
+  assert.equal(seen, 'https://evil.example/attack');
+});

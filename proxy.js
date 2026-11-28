@@ -4,7 +4,7 @@ const http = require('http');
 const https = require('https');
 const net = require('net');
 const tls = require('tls');
-const { isAllowedHost } = require('./core');
+const { isAllowedHost, isAllowedOrigin } = require('./core');
 
 const BLOCKING_HEADERS = ['content-security-policy', 'content-security-policy-report-only', 'x-frame-options'];
 const TARGET_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -22,19 +22,24 @@ function isPage(req, upstream) {
 }
 
 // The dev server must see its own address, or Next.js rejects Server Actions as cross-site.
+// Only this machine's pages are rewritten: a foreign origin is refused before this (see `foreign`), and a foreign referer passes as it is.
 function toTargetHeaders(headers, targetOrigin) {
   const out = { ...headers, host: new URL(targetOrigin).host, 'accept-encoding': 'identity' };
   if (out.origin) out.origin = targetOrigin;
   if (out.referer) {
     try {
       const r = new URL(out.referer);
-      out.referer = targetOrigin + r.pathname + r.search;
+      if (isAllowedOrigin(r.origin)) out.referer = targetOrigin + r.pathname + r.search;
     } catch {
       delete out.referer;
     }
   }
   return out;
 }
+
+// Any website the user visits can send requests to this port. Passing them on as if from the dev server's own address
+// would switch off its cross-site checks (Next.js live reload, Server Actions), so they are refused.
+const foreign = (origin) => origin !== undefined && !isAllowedOrigin(origin);
 
 function rewriteLocation(location, targetPort, proxyHost) {
   try {
@@ -53,7 +58,7 @@ function startProxy({ targetPort, scriptUrl, port, secure = false }) {
   const tlsOptions = secure ? { rejectUnauthorized: false } : {};
 
   const server = http.createServer((req, res) => {
-    if (!isAllowedHost(req.headers.host)) {
+    if (!isAllowedHost(req.headers.host) || foreign(req.headers.origin)) {
       res.writeHead(403);
       return res.end('Forbidden');
     }
@@ -82,7 +87,7 @@ function startProxy({ targetPort, scriptUrl, port, secure = false }) {
   });
 
   server.on('upgrade', (req, socket, head) => {
-    if (!isAllowedHost(req.headers.host)) return socket.destroy();
+    if (!isAllowedHost(req.headers.host) || foreign(req.headers.origin)) return socket.destroy();
     const headers = toTargetHeaders(req.headers, targetOrigin);
     delete headers['accept-encoding'];
     const lines = Object.entries(headers).flatMap(([k, v]) => (Array.isArray(v) ? v : [v]).map((x) => `${k}: ${x}`));

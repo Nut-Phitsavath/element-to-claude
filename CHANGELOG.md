@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0
+
+- First marketplace release. Tested on React 19 with Vite and on Next.js 16 (Turbopack, Server and Client Components). React 18, Vue and Svelte are early support.
+- Security: the proxy refuses requests and live-reload connections from other websites. Before, it passed them on as if they came from the dev server itself, which switched off the dev server's own cross-site checks.
+- A source path from outside the workspace no longer opens a different file that happens to have the same name.
+- A stale build pointing past the end of an edited file opens the last line instead of showing a misleading error.
+- The extension no longer follows redirects when it fetches source maps, and starting the picker again picks up a dev server that switched between http and https.
+
 ## 0.12.0
 
 - Alt+click shows one list for every small change: the text first (Enter edits it), then each value of the CSS rule, then the code around the element. With one place to go it opens straight away. Alt+Shift+click stays as a shortcut to the CSS values.

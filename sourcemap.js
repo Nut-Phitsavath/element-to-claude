@@ -138,7 +138,8 @@ function matchWorkspaceFile(srcPath, files) {
   const norm = (p) => p.replace(/\\/g, '/').toLowerCase();
   const normed = files.map(norm);
   const parts = norm(srcPath).split('/').filter(Boolean);
-  for (let i = 0; i < parts.length; i++) {
+  // The bare file name alone is not enough when the path had folders: Button.tsx elsewhere in a monorepo is a different file.
+  for (let i = 0; i < Math.max(1, parts.length - 1); i++) {
     const suffix = parts.slice(i).join('/');
     const hits = files.filter((_, j) => normed[j] === suffix || normed[j].endsWith('/' + suffix));
     if (hits.length) return hits;

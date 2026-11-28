@@ -1,6 +1,6 @@
 # Element to Claude
 
-Click an element on your localhost page and it becomes an @-mention in the Claude Code chat panel, together with the source line that rendered it. Works in VS Code and Cursor. Your project files don't change.
+Click an element on your localhost page and Claude Code gets @-mentions of the exact lines behind it: the JSX that rendered it, where its text is set, and the CSS rule that styles it. No screenshot, no "the second button in the card…". For a small change you'd rather make yourself, Alt+click it: its text or any of its CSS values opens in the editor, selected, ready to type over. Works in VS Code and Cursor. Nothing is added to your project.
 
 ![Hover an element to see its React component, press ↑ to pick the parent, click to @-mention it in Claude Code](docs/demo.gif)
 
@@ -34,23 +34,26 @@ With several editor windows open, the pick goes to the one you used last.
 | Framework | Mention and Alt+click go to |
 | --- | --- |
 | React 19 (Vite; Next.js 15+ with Turbopack, Server and Client Components) | The JSX line of the element you clicked |
-| React 18 | The JSX line of the element you clicked |
+| React 18 *(early support, not yet tested on a real app)* | The JSX line of the element you clicked |
 | React 19 on Next.js with webpack | The line where the component is declared |
-| Svelte 4 and 5 | The template line of the element you clicked |
-| Vue 3 | The component's `.vue` file |
+| Svelte 4 and 5 *(early support, not yet tested on a real app)* | The template line of the element you clicked |
+| Vue 3 *(early support, not yet tested on a real app)* | The component's `.vue` file |
 | Anything else | The CSS rule if one is found; otherwise the picker says no source was found |
 
 The CSS rule is found for plain CSS, Sass and Less files in the project, including the built CSS files Next.js serves, which are mapped back through their source maps. Tailwind, inline styles and CSS-in-JS are written in the JSX itself, so the source line already covers them.
 
 ## How it works
 
-The extension runs a small local server (a proxy) in front of your dev server and adds the picker script to each page on the way through. When you click, the picker reads the element's HTML, key CSS values and the framework's dev-mode data, then sends them to the extension. The extension finds the source file: on React 19 it reads the element's creation stack and maps it back through the dev server's source maps. It then saves the pick and @-mentions it in Claude.
+The extension runs a small local server (a proxy) in front of your dev server and adds the picker script to each page on the way through. When you click, the picker reads the framework's dev-mode data, the stylesheet rules that match the element and its short text, then sends them to the extension. The extension finds the source: on React 19 it reads the element's creation stack and maps it back through the dev server's source maps (for Next.js Server Components, through Next's compiled files in `.next`). It then @-mentions those lines in Claude. Nothing is saved.
 
 Safety:
 
 - Both servers listen on 127.0.0.1 only, and they refuse requests whose Host is not localhost, which blocks DNS rebinding.
-- Only pages served from localhost can send picks. Any other website gets a 403 before its request is read.
-- Page content reaches Claude marked as data, not instructions.
+- Only pages served from localhost can send picks, and only they can use the proxy. A request or live-reload connection from any other website gets a 403, so your dev server's own cross-site checks keep working.
+- No page content goes to Claude: only @-mentions of lines in your own files. The element's text is used only to find where it is written.
+- Files are only read from your open workspace, and the only files read by a path the page names are Next's compiled files under `.next`.
+
+Works with local folders. Remote windows (WSL, SSH, Dev Containers) are not supported yet.
 
 The port changes, so anything the browser saved in local storage for `localhost:3000` isn't there on `localhost:5300`. A link or login redirect hardcoded to `localhost:3000` in the page leaves the picker address.
 

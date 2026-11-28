@@ -8,3 +8,5 @@ fixtures/**
 .gitignore
 playground-next/**
 scripts/**
+.impeccable/**
+.claude/**
