@@ -2,7 +2,7 @@
 
 Click an element on your localhost page and Claude Code gets @-mentions of the exact lines behind it: the JSX that rendered it, where its text is set, and the CSS rule that styles it. No screenshot, no "the second button in the card…". For a small change you'd rather make yourself, Alt+click it: its text or any of its CSS values opens in the editor, selected, ready to type over. Works in VS Code and Cursor. Nothing is added to your project.
 
-![Hover an element to see its React component, press ↑ to pick the parent, click to @-mention it in Claude Code](docs/demo.gif)
+![Hover an element to see its React component, press ↑ to pick the parent, click to @-mention it in Claude Code, then Alt+click to change a CSS value yourself](docs/demo.gif)
 
 ## What you need
 
@@ -67,7 +67,7 @@ If the Claude panel can't be reached, for example after a Claude Code update cha
 
 Unit tests: `npm test`. End-to-end tests: `npm run test:e2e` opens the Vite playground and a Next.js app (`playground-next/`) in headless Chrome through the real proxy and picker, clicks elements, and checks each pick down to its source line. It needs Chrome (or `CHROME_PATH`) and `npm install` in both playground folders, and takes about 30 seconds. A `next dev` you already have running for `playground-next/` is reused.
 
-Demo GIF: `docs/demo.gif` is the browser clip from `npm run demo:gif` (written to `docs/demo-browser.gif`; needs the playground running, Chrome and ffmpeg) followed by a screen recording of the pick landing in Claude Code in Cursor.
+Demo GIF: `docs/demo.gif` is the browser clip from `npm run demo:gif` (written to `docs/demo-browser.gif`; needs the playground running, Chrome and ffmpeg) followed by two screen recordings in Cursor: the pick landing in Claude Code, and the Alt+click list opening a CSS value.
 
 ## Release it
 
