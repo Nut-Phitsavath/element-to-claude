@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0
+
+- Alt+click inside a shared component lists where it is used, so the badge's "New" leads to `tag="New"` in `App.jsx`, not only to `Badge.jsx`. React 19.
+- A pick also mentions that outermost call site, so Claude can change an element's text or props straight away.
+
 ## 0.6.0
 
 - A pick no longer writes files to your project. It mentions the source line and the CSS rule that styles the element, both files you already have.

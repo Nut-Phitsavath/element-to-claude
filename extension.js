@@ -61,13 +61,22 @@ async function findWorkspaceFile(rel, ask) {
   return chosen ? files[labels.indexOf(chosen)] : CANCELLED;
 }
 
+// One pick maps several stacks through the same modules, so each URL is fetched once per pick.
+function cachedFetch() {
+  const seen = new Map();
+  return (url) => {
+    if (!seen.has(url)) seen.set(url, fetchText(url));
+    return seen.get(url);
+  };
+}
+
 // React 19: where the element's JSX ran, from its creation stack and the dev server's source map.
-async function positionFromStack(stack) {
+async function positionFromStack(stack, get = fetchText) {
   const frame = parseFrame(stack);
   if (!frame) return null;
-  const found = findSourceMap(await fetchText(frame.url), frame.url);
+  const found = findSourceMap(await get(frame.url), frame.url);
   if (!found) return null;
-  const map = found.map || JSON.parse(await fetchText(found.url));
+  const map = found.map || JSON.parse(await get(found.url));
   const pos = originalPosition(map, frame.line, frame.column);
   if (!pos) return null;
   return { rel: sourcePath(pos.source, pos.sourceRoot, found.url || frame.url), line: pos.line, column: pos.column };
@@ -91,6 +100,23 @@ async function resolveSource(pick, ask) {
     log.appendLine(`source lookup failed, using the component name instead: ${err.message}`);
     return null;
   }
+}
+
+// Where the components around the element are used, nearest first, as workspace lines: for a badge's text,
+// <Badge> in ProductCard.jsx, then <ProductCard tag="New"> in App.jsx. React 19 only; others send no owners.
+async function resolveChain(pick) {
+  const get = cachedFetch();
+  const chain = [];
+  for (const owner of pick.owners) {
+    try {
+      const pos = await positionFromStack(owner.stack, get);
+      const file = pos && (await findWorkspaceFile(pos.rel, false));
+      if (file && file !== CANCELLED) chain.push({ file, line: pos.line, column: pos.column, name: owner.name });
+    } catch (err) {
+      log.appendLine(`call site lookup failed for <${owner.name}>: ${err.message}`);
+    }
+  }
+  return chain;
 }
 
 // The stylesheet line of the first rule the page says styles this element, if it is in the project as written.
@@ -120,7 +146,23 @@ function openAt(file, line, column) {
 async function openCode(pick) {
   const exact = await resolveSource(pick, true);
   if (exact === CANCELLED) return;
-  if (exact) return openAt(exact.file, exact.line || 1, exact.column);
+  if (exact) {
+    const chain = (await resolveChain(pick)).filter((c) => !(samePath(c.file, exact.file) && c.line === exact.line));
+    if (!chain.length) return openAt(exact.file, exact.line || 1, exact.column);
+    // Inside a shared component, the element's own line isn't where its text or props come from: offer the call sites too.
+    const choices = [{ ...exact, what: 'the element itself' }, ...chain.map((c) => ({ ...c, what: `where <${c.name}> is used` }))];
+    const items = await Promise.all(
+      choices.map(async (c) => ({
+        label: `${vscode.workspace.asRelativePath(c.file)}:${c.line}`,
+        description: c.what,
+        detail: c.line ? await vscode.workspace.openTextDocument(vscode.Uri.file(c.file)).then((d) => d.lineAt(c.line - 1).text.trim(), () => '') : '',
+        target: c,
+      })),
+    );
+    const chosen = await vscode.window.showQuickPick(items, { placeHolder: 'Open the element, or where its component is used (for its text and props)' });
+    if (!chosen) return;
+    return openAt(chosen.target.file, chosen.target.line || 1, chosen.target.column);
+  }
   const found = await locate(pick.components);
   if (!found) throw new Error(pick.components.length ? `${pick.components.join(', ')} not found in this project` : 'no component found here');
   let { path: file, line } = found.matches[0];
@@ -178,6 +220,12 @@ async function mention(pick) {
   if (exact) {
     mentions.push(exact);
     pick.source = rel(exact.file, exact.line);
+    // The outermost call site is where a shared component gets its text and props, e.g. <ProductCard tag="New">.
+    const top = (await resolveChain(pick)).pop();
+    if (top && !(samePath(top.file, exact.file) && top.line === exact.line)) {
+      mentions.push(top);
+      pick.usedAt = `${rel(top.file, top.line)} (<${top.name}>)`;
+    }
   } else {
     const found = await locate(pick.components).catch(() => null);
     if (found) {

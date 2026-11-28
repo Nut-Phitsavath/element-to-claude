@@ -181,3 +181,10 @@ test('parsePick keeps at most five stylesheet rules with string fields', () => {
   assert.deepEqual(pick.rules[0], { file: '/src/0.css', selector: '.r0' });
   assert.deepEqual(parsePick(valid).rules, []);
 });
+
+test('parsePick keeps at most three component call sites with string fields', () => {
+  const owners = [...Array(5)].map((_, i) => ({ name: `C${i}`, stack: `Error\n at C${i}` })).concat([{ name: 'X', stack: 1 }]);
+  const pick = parsePick({ ...valid, owners });
+  assert.deepEqual(pick.owners.map((o) => o.name), ['C0', 'C1', 'C2']);
+  assert.deepEqual(parsePick(valid).owners, []);
+});

@@ -190,6 +190,23 @@ test('picking in a real browser', { skip, timeout: 120000 }, async (t) => {
     assert.equal(findRuleLine(css, pick.rules[0].selector), lineOf('src/index.css', '.over { inset').line);
   });
 
+  await t.test('a badge knows where <Badge> and <ProductCard tag="New"> are used, so its text can be traced', async () => {
+    await open();
+    await click('.grid > :nth-child(1) .badge');
+    const [{ pick }] = await nextPicks(1);
+    assert.deepEqual(await sourceOf(pick), { file: 'src/components/Badge.jsx', ...lineOf('src/components/Badge.jsx', '<span') });
+    assert.deepEqual(pick.owners.map((o) => o.name), ['Badge', 'ProductCard']);
+    assert.deepEqual(await sourceOf(pick.owners[0]), { file: 'src/components/ProductCard.jsx', ...lineOf('src/components/ProductCard.jsx', '<Badge>') });
+    assert.deepEqual(await sourceOf(pick.owners[1]), { file: 'src/App.jsx', ...lineOf('src/App.jsx', '<ProductCard name="Iced latte"') });
+  });
+
+  await t.test('an element written in the root component has no call sites to offer', async () => {
+    await open();
+    await click('.stack .over');
+    const [{ pick }] = await nextPicks(1);
+    assert.deepEqual(pick.owners, []);
+  });
+
   await t.test('alt+shift+click asks for the CSS and stops picking', async () => {
     await open();
     await click('.stack .over', ALT | SHIFT);

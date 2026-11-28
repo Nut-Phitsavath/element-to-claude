@@ -88,11 +88,20 @@
         if (name && !components.includes(name)) components.push(name);
       }
       if (!components.length) continue;
+      // Where each component around the element is used, nearest first: <Badge> in ProductCard, then <ProductCard> in App.
+      // The root component is left out, since where it's mounted (createRoot) is never what anyone wants to change.
+      const owners = [];
+      for (let o = fiber._debugOwner; o && owners.length < 3; o = o._debugOwner || o.owner) {
+        if (!(o._debugOwner || o.owner)) break;
+        const name = o.name || o.type?.displayName || o.type?.name;
+        const stack = o._debugStack?.stack || o.debugStack?.stack;
+        if (name && stack) owners.push({ name, stack });
+      }
       const s = fiber._debugSource;
       // React 19 dropped _debugSource; _debugStack says where this element's JSX ran, which the extension maps back to the source line.
-      return { components, source: s ? `${s.fileName}:${s.lineNumber}` : '', stack: fiber._debugStack?.stack || '' };
+      return { components, source: s ? `${s.fileName}:${s.lineNumber}` : '', stack: fiber._debugStack?.stack || '', owners };
     }
-    return { components: [], source: '', stack: '' };
+    return { components: [], source: '', stack: '', owners: [] };
   }
 
   // Svelte dev builds put the template location on each element. Svelte 4 counts lines from 0 and also records `char`; Svelte 5 counts from 1.

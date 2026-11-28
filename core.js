@@ -39,6 +39,10 @@ function parsePick(raw) {
     components: (Array.isArray(raw.components) ? raw.components : []).filter((c) => typeof c === 'string').slice(0, 8).map((c) => oneLine(c, 80)),
     source: oneLine(raw.source, 300),
     stack: typeof raw.stack === 'string' ? raw.stack.slice(0, 4000) : '',
+    owners: (Array.isArray(raw.owners) ? raw.owners : [])
+      .filter((o) => o && typeof o.name === 'string' && typeof o.stack === 'string')
+      .slice(0, 3)
+      .map((o) => ({ name: oneLine(o.name, 80), stack: o.stack.slice(0, 4000) })),
     rules: (Array.isArray(raw.rules) ? raw.rules : [])
       .filter((r) => r && typeof r.file === 'string' && typeof r.selector === 'string')
       .slice(0, 5)
@@ -68,6 +72,7 @@ function renderSnapshot(p) {
     `- Selector: ${p.selector}`,
     p.components.length && `- Components, innermost first: ${p.components.join(' < ')}`,
     p.source && `- Source: ${p.source}`,
+    p.usedAt && `- Used at: ${p.usedAt}`,
     p.cssSource && `- CSS rule: ${p.cssSource}`,
     p.text && `- Text: ${p.text}`,
   ].filter(Boolean);
