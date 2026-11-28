@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.0
+
+- Alt+click shows one list for every small change: the text first (Enter edits it), then each value of the CSS rule, then the code around the element. With one place to go it opens straight away. Alt+Shift+click stays as a shortcut to the CSS values.
+
+## 0.11.1
+
+- Every jump (Alt+click, Alt+Shift+click, the lists) centres the spot in the editor and flashes it for 1.5 seconds in the theme's find-match colours. The selection stays, so you can type straight away.
+
 ## 0.11.0
 
 - Alt+click on text lands where that text is written, selected: `New` in `tag="New"`, or `Add to cart` in the button. Type, save, done, with no chat.

@@ -17,9 +17,9 @@ Click an element on your localhost page and it becomes an @-mention in the Claud
 4. To pick again, click **Pick for Claude** at the bottom right, or click inside the page and press **Alt+Shift+X** (Option+Shift+X on a Mac).
 5. **Shift+click** to pick several. **Esc** stops picking.
 6. Hit a child when you wanted its container? Press **↑** (or hold **Alt** and scroll up) to move the highlight to the parent, **↓** to go back, then click.
-7. **Alt+click** opens the code instead of mentioning it, for small changes you make yourself. On text, it lands where that text is written, already selected: Alt+click "Add to cart", type the new label, save. **Alt+Shift+click** lists the CSS rule's values (`background: #1f1f1f`, `color: #fff`…) and selects the one you choose, ready to type over.
+7. **Alt+click** is for small changes you make yourself, without the chat. It lists the element's text (first, so Enter picks it), each value of its CSS rule (`background: #1f1f1f`, `color: #fff`…) and the code around it. The one you choose opens centred and selected, ready to type over. With only one place to go, it opens straight away. **Alt+Shift+click** is a shortcut to just the CSS values.
 
-Inside a shared component, the element's own line isn't where its text comes from. The "New" on a product card is written as `{children}` in `Badge.jsx`, but set as `tag="New"` in `App.jsx`. Alt+click on that text selects `New` in `App.jsx`. On anything that isn't text, Alt+click lists the element, each place its component is used and the CSS rule. A pick mentions the call site only when the clicked text was passed in there, so a request about looks stays at two mentions.
+Inside a shared component, the element's own line isn't where its text comes from. The "New" on a product card is written as `{children}` in `Badge.jsx`, but set as `tag="New"` in `App.jsx`. So the text entry in the Alt+click list goes to `New` in `App.jsx`, and the list also offers each place the component is used. A pick mentions the call site only when the clicked text was passed in there, so a request about looks stays at two mentions.
 
 If something goes wrong, the **Element to Claude** channel in the Output panel shows what the picker did.
 

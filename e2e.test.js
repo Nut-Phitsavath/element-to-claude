@@ -226,9 +226,10 @@ test('picking in a real browser', { skip, timeout: 120000 }, async (t) => {
   await t.test('Alt+Shift+click values: the .badge rule lists its declarations with each value located', async () => {
     const css = fs.readFileSync(path.join(PLAYGROUND, 'src/index.css'), 'utf8');
     const decls = ruleDeclarations(css, findRuleLine(css, '.badge'));
+    // The colour itself is whatever the playground has now; what matters is that the located range is exactly the value.
     const bg = decls.find((d) => d.prop === 'background');
-    assert.equal(bg.value, '#1f1f1f');
-    assert.equal(css.split('\n')[bg.line - 1].slice(bg.column - 1, bg.column - 1 + bg.length), '#1f1f1f');
+    assert.match(bg.value, /^#[0-9a-f]{3,8}$/i);
+    assert.equal(css.split('\n')[bg.line - 1].slice(bg.column - 1, bg.column - 1 + bg.length), bg.value);
   });
 
   await t.test('a badge knows where <Badge> and <ProductCard tag="New"> are used, so its text can be traced', async () => {

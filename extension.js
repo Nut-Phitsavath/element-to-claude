@@ -133,11 +133,23 @@ async function resolveRule(pick, ask) {
 }
 
 // With a length, that much is selected, so typing replaces it.
-function openAt(file, line, column, length = 0) {
+// A short flash in the theme's find-match colours, so the spot stands out more than a plain selection.
+let flash = null;
+let flashTimer;
+
+async function openAt(file, line, column, length = 0) {
   const at = new vscode.Position(line - 1, Math.max(0, column - 1));
+  const selection = new vscode.Range(at, at.translate(0, length));
   // A browser or Claude tab stays visible: the code opens beside it, not over it.
   const inEditor = vscode.window.tabGroups.activeTabGroup.activeTab?.input instanceof vscode.TabInputText;
-  return vscode.window.showTextDocument(vscode.Uri.file(file), { preview: true, selection: new vscode.Range(at, at.translate(0, length)), viewColumn: inEditor ? vscode.ViewColumn.Active : vscode.ViewColumn.Beside });
+  const editor = await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: true, selection, viewColumn: inEditor ? vscode.ViewColumn.Active : vscode.ViewColumn.Beside });
+  // Centred, so a value far along a long one-line rule is on screen too.
+  editor.revealRange(selection, vscode.TextEditorRevealType.InCenter);
+  if (!flash) return editor;
+  clearTimeout(flashTimer);
+  editor.setDecorations(flash, [length ? selection : editor.document.lineAt(at.line).range]);
+  flashTimer = setTimeout(() => editor.setDecorations(flash, []), 1500);
+  return editor;
 }
 
 // The editor's copy, so unsaved changes count.
@@ -170,29 +182,26 @@ async function openCode(pick) {
   if (exact) {
     const [allChain, rule] = await Promise.all([resolveChain(pick), resolveRule(pick, false)]);
     const chain = allChain.filter((c) => !(samePath(c.file, exact.file) && c.line === exact.line));
-    // Clicked text goes straight to where it is written, selected: the quickest way to change a label yourself.
     const spot = await textSpot(pick, exact, chain);
-    if (spot) return openAt(spot.file, spot.line, spot.column, spot.length);
-    // Inside a shared component, the element's own line isn't where its text or props come from, and its look is in the stylesheet:
-    // offer the call sites and the CSS rule too. With nothing else to offer, the element opens straight away.
-    const choices = [
-      { ...exact, what: 'the element itself' },
-      ...chain.map((c) => ({ ...c, what: `where <${c.name}> is used` })),
-      ...(rule ? [{ ...rule, what: rule.shared ? `the shared CSS rule ${rule.selector}: changing it restyles other elements too` : `the CSS rule ${rule.selector}` }] : []),
+    const decls = rule ? ruleDeclarations(await docText(rule.file), rule.line) : [];
+    const where = (file, line) => `${vscode.workspace.asRelativePath(file)}:${line}`;
+    const lineText = (file, line) => vscode.workspace.openTextDocument(vscode.Uri.file(file)).then((d) => d.lineAt(line - 1).text.trim(), () => '');
+    const group = (label) => ({ label, kind: vscode.QuickPickItemKind.Separator });
+    // One list for every small change: the text (first, so Enter edits it), each style value, then the code around it.
+    const targets = [
+      ...(spot ? [group('Text'), { label: `"${pick.text}"`, description: where(spot.file, spot.line), go: () => openAt(spot.file, spot.line, spot.column, spot.length) }] : []),
+      ...(decls.length ? [group(`Style · ${rule.selector}${rule.shared ? ' (shared: restyles other elements too)' : ''}`)] : []),
+      ...decls.map((d) => ({ label: `${d.prop}: ${d.value}`, description: where(rule.file, d.line), go: () => openAt(rule.file, d.line, d.column, d.length) })),
+      ...(rule && !decls.length ? [group('Style'), { label: rule.selector, description: where(rule.file, rule.line), go: () => openAt(rule.file, rule.line, 1) }] : []),
+      group('Code'),
+      { label: 'the element itself', description: where(exact.file, exact.line || 1), detail: exact.line ? await lineText(exact.file, exact.line) : '', go: () => openAt(exact.file, exact.line || 1, exact.column) },
+      ...(await Promise.all(chain.map(async (c) => ({ label: `where <${c.name}> is used`, description: where(c.file, c.line), detail: await lineText(c.file, c.line), go: () => openAt(c.file, c.line, c.column) })))),
     ];
-    if (choices.length === 1) return openAt(exact.file, exact.line || 1, exact.column);
-    const items = await Promise.all(
-      choices.map(async (c) => ({
-        label: `${vscode.workspace.asRelativePath(c.file)}:${c.line}`,
-        description: c.what,
-        detail: c.line ? await vscode.workspace.openTextDocument(vscode.Uri.file(c.file)).then((d) => d.lineAt(c.line - 1).text.trim(), () => '') : '',
-        target: c,
-      })),
-    );
-    const chosen = await vscode.window.showQuickPick(items, { placeHolder: 'Open the element, where its component is used (text and props), or its CSS rule (look)' });
-    if (!chosen) return;
-    if (chosen.target === choices[choices.length - 1] && rule) return openRule(rule);
-    return openAt(chosen.target.file, chosen.target.line || 1, chosen.target.column);
+    const choices = targets.filter((t) => t.go);
+    if (choices.length === 1) return choices[0].go();
+    const chosen = await vscode.window.showQuickPick(targets, { placeHolder: 'Change the text, a style value, or open the code' });
+    if (chosen) await chosen.go();
+    return;
   }
   const found = await locate(pick.components);
   if (!found) throw new Error(pick.components.length ? `${pick.components.join(', ')} not found in this project` : 'no component found here');
@@ -343,9 +352,18 @@ function listen(wanted) {
 function activate(context) {
   focusedAt = vscode.window.state.focused ? Date.now() : 0;
   log = vscode.window.createOutputChannel('Element to Claude');
+  flash = vscode.window.createTextEditorDecorationType({
+    backgroundColor: new vscode.ThemeColor('editor.findMatchHighlightBackground'),
+    border: '2px solid',
+    borderColor: new vscode.ThemeColor('editor.findMatchBorder'),
+    borderRadius: '2px',
+    overviewRulerColor: new vscode.ThemeColor('editorOverviewRuler.findMatchForeground'),
+    overviewRulerLane: vscode.OverviewRulerLane.Center,
+  });
   const watcher = vscode.workspace.createFileSystemWatcher(SOURCE_GLOB);
   context.subscriptions.push(
     log,
+    flash,
     watcher,
     watcher.onDidChange((uri) => sources?.has(uri.fsPath) && sources.set(uri.fsPath, null)),
     watcher.onDidCreate(() => (sources = null)),
