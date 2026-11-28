@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1
+
+- The listing now says this is an unofficial extension, not affiliated with Anthropic, and shows the README's shorter layout.
+
 ## 1.0.0
 
 - First marketplace release. Tested on React 19 with Vite and on Next.js 16 (Turbopack, Server and Client Components). React 18, Vue and Svelte are early support.

@@ -52,3 +52,5 @@ CSS rules are found in plain CSS, Sass and Less files, including Next.js's built
 ## License
 
 MIT. Contributing and development notes: [CONTRIBUTING.md](CONTRIBUTING.md).
+
+*This is an unofficial extension, not affiliated with or endorsed by Anthropic. Claude and Claude Code are trademarks of Anthropic, PBC.*

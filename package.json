@@ -2,7 +2,7 @@
   "name": "element-to-claude",
   "displayName": "Element to Claude",
   "description": "Click an element on your localhost page: Claude Code gets its exact source and CSS lines, no screenshot. Alt+click jumps to its text or a CSS value, selected, for quick edits without the chat. For React (Vite, Next.js).",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "publisher": "nut-phitsavath",
   "license": "MIT",
   "icon": "icon.png",
