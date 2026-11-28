@@ -3,14 +3,13 @@ const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { renderSnapshot, pickFileName, findComponent, isProjectSource, parseSource, oldPicks } = require('./core');
+const { renderSnapshot, pickFileName, findComponent, isProjectSource, parseSource, oldPicks, findRuleLine } = require('./core');
 const { startProxy, findOpenPorts, isHttps } = require('./proxy');
 const { parseFrame, findSourceMap, originalPosition, sourcePath, matchWorkspaceFile } = require('./sourcemap');
 const { createHandler } = require('./server');
 
 const BASE_PORT = 5199;
 const PORT_COUNT = 10;
-const PICKS_DIR = '.element-picks';
 const PORTS = Array.from({ length: PORT_COUNT }, (_, i) => BASE_PORT + i);
 const PICKER_JS = fs.readFileSync(path.join(__dirname, 'picker.js'));
 const SOURCE_GLOB = '**/*.{tsx,jsx,ts,js}';
@@ -19,6 +18,8 @@ let server = null;
 let port = null;
 let focusedAt = 0;
 let log = { appendLine() {} };
+// The extension's own storage, outside the project: the only place a details file is ever written.
+let picksDir = path.join(os.tmpdir(), 'element-to-claude');
 
 // path -> text, so a pick doesn't re-read every source file. The watcher in activate() drops stale entries.
 // shortcut: keeps the project's source text in memory, fine for apps up to tens of MB of code; bound it if users report memory use.
@@ -48,6 +49,18 @@ async function fetchText(url) {
 
 const CANCELLED = Symbol('cancelled');
 
+// The workspace file a path from the page or a source map points at. Only asks which file when `ask` is set.
+async function findWorkspaceFile(rel, ask) {
+  const glob = `**/${path.posix.basename(rel).replace(/[[\]{}*?]/g, '[$&]')}`;
+  const uris = await vscode.workspace.findFiles(glob, '**/node_modules/**');
+  const files = matchWorkspaceFile(rel, uris.map((u) => u.fsPath));
+  if (files.length < 2) return files[0] || null;
+  if (!ask) return null;
+  const labels = files.map((f) => vscode.workspace.asRelativePath(f));
+  const chosen = await vscode.window.showQuickPick(labels, { placeHolder: `${rel} matches several files` });
+  return chosen ? files[labels.indexOf(chosen)] : CANCELLED;
+}
+
 // React 19: where the element's JSX ran, from its creation stack and the dev server's source map.
 async function positionFromStack(stack) {
   const frame = parseFrame(stack);
@@ -61,7 +74,7 @@ async function positionFromStack(stack) {
 }
 
 // The picked element's file and line in the workspace. null means fall back to the component-name search.
-// Only asks which file when `ask` is set. A file without a line (Vue) comes back with line null.
+// A file without a line (Vue) comes back with line null.
 async function resolveSource(pick, ask) {
   try {
     let pos = await positionFromStack(pick.stack);
@@ -71,23 +84,30 @@ async function resolveSource(pick, ask) {
       if (s) pos = { rel: s.path.replace(/\\/g, '/'), line: s.line, column: s.column };
     }
     if (!pos) return null;
-    const glob = `**/${path.posix.basename(pos.rel).replace(/[[\]{}*?]/g, '[$&]')}`;
-    const uris = await vscode.workspace.findFiles(glob, '**/node_modules/**');
-    const files = matchWorkspaceFile(pos.rel, uris.map((u) => u.fsPath));
-    if (!files.length) return null;
-    let file = files[0];
-    if (files.length > 1) {
-      if (!ask) return null;
-      const labels = files.map((f) => vscode.workspace.asRelativePath(f));
-      const chosen = await vscode.window.showQuickPick(labels, { placeHolder: `${pos.rel} matches several files` });
-      if (!chosen) return CANCELLED;
-      file = files[labels.indexOf(chosen)];
-    }
+    const file = await findWorkspaceFile(pos.rel, ask);
+    if (!file || file === CANCELLED) return file;
     return { file, line: pos.line, column: pos.column };
   } catch (err) {
     log.appendLine(`source lookup failed, using the component name instead: ${err.message}`);
     return null;
   }
+}
+
+// The stylesheet line of the first rule the page says styles this element, if it is in the project as written.
+// Tailwind, CSS modules and CSS-in-JS produce selectors the source doesn't contain, so they find nothing here.
+async function resolveRule(pick, ask) {
+  for (const rule of pick.rules) {
+    try {
+      const file = await findWorkspaceFile(rule.file.replace(/\\/g, '/').replace(/\?.*$/, ''), ask);
+      if (file === CANCELLED) return CANCELLED;
+      if (!file) continue;
+      const line = findRuleLine(await fs.promises.readFile(file, 'utf8'), rule.selector);
+      if (line) return { file, line, column: 1, selector: rule.selector };
+    } catch (err) {
+      log.appendLine(`stylesheet lookup failed for ${rule.file}: ${err.message}`);
+    }
+  }
+  return null;
 }
 
 function openAt(file, line, column) {
@@ -113,6 +133,13 @@ async function openCode(pick) {
   await openAt(file, line, 1);
 }
 
+async function openCss(pick) {
+  const rule = await resolveRule(pick, true);
+  if (rule === CANCELLED) return;
+  if (!rule) throw new Error('no stylesheet rule in this project styles it. Tailwind, inline and CSS-in-JS styles live in the JSX: use Alt+click');
+  await openAt(rule.file, rule.line, 1);
+}
+
 const samePath = (a, b) => typeof a === 'string' && a.toLowerCase() === b.toLowerCase();
 
 // insertAtMention only reads the active editor, so the file is shown for a moment, and closed again if we opened it.
@@ -135,46 +162,65 @@ async function mentionFile(file, line) {
   }
 }
 
-function picksDir() {
-  const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-  return path.join(folder || os.tmpdir(), PICKS_DIR);
+// Newer Claude Code adds a whole file without showing it first; older versions only mention the active editor.
+async function mentionWholeFile(file) {
+  const commands = await vscode.commands.getCommands(true);
+  if (commands.includes('claude-vscode.addToChat')) return vscode.commands.executeCommand('claude-vscode.addToChat', vscode.Uri.file(file));
+  return mentionFile(file);
 }
 
+// Mentions only files the project already has: the element's source line and the CSS rule that styles it.
+// The HTML and computed CSS travel as a file only when the user turns on includeDetails, and that file lives outside the project.
 async function mention(pick) {
+  const rel = (f, line) => vscode.workspace.asRelativePath(f) + (line ? `:${line}` : '');
+  const mentions = [];
   const exact = await resolveSource(pick, false);
-  if (exact) pick.source = vscode.workspace.asRelativePath(exact.file) + (exact.line ? `:${exact.line}` : '');
-  else if (!pick.source) {
-    // The mention still goes through without a source line.
+  if (exact) {
+    mentions.push(exact);
+    pick.source = rel(exact.file, exact.line);
+  } else {
     const found = await locate(pick.components).catch(() => null);
-    if (found) pick.source = found.matches.slice(0, 5).map((m) => `${vscode.workspace.asRelativePath(m.path)}:${m.line}`).join(' or ');
+    if (found) {
+      // Several files declaring the name are all mentioned: Claude can tell which one the page uses.
+      mentions.push(...found.matches.slice(0, 3).map((m) => ({ file: m.path, line: m.line })));
+      pick.source = found.matches.slice(0, 3).map((m) => rel(m.path, m.line)).join(' or ');
+    }
   }
-  const dir = picksDir();
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, '.gitignore'), '*\n');
-  const file = path.join(dir, pickFileName(pick));
-  fs.writeFileSync(file, renderSnapshot(pick));
+  const rule = await resolveRule(pick, false);
+  if (rule) {
+    mentions.push(rule);
+    pick.cssSource = `${rel(rule.file, rule.line)} (${rule.selector})`;
+  }
+
+  const details = vscode.workspace.getConfiguration('elementToClaude').get('includeDetails');
+  if (!mentions.length && !details) {
+    throw new Error('no source file found for it in this project. Turn on the "Element to Claude: Include Details" setting to send its HTML and CSS instead');
+  }
 
   try {
-    if (exact) await mentionFile(exact.file, exact.line);
-    await mentionFile(file);
+    for (const m of mentions) await mentionFile(m.file, m.line);
+    if (details) {
+      fs.mkdirSync(picksDir, { recursive: true });
+      const file = path.join(picksDir, pickFileName(pick));
+      fs.writeFileSync(file, renderSnapshot(pick));
+      await mentionWholeFile(file);
+    }
     await vscode.commands.executeCommand('claude-vscode.focus');
   } catch (err) {
-    // These Claude Code commands are internal and could be renamed, so the pick must still reach Claude by hand.
+    // These Claude Code commands are internal and could be renamed, so say what to mention by hand.
     log.appendLine(`mention failed: ${err.message}`);
-    const rel = vscode.workspace.asRelativePath(file);
-    await vscode.env.clipboard.writeText(`@${rel}`);
-    throw new Error(`couldn't reach the Claude panel. Saved to ${rel}; paste @${rel} from your clipboard into Claude.`);
+    const text = mentions.map((m) => `@${rel(m.file, m.line)}`).join(' ');
+    if (text) await vscode.env.clipboard.writeText(text);
+    throw new Error(`couldn't reach the Claude panel.${text ? ` Paste ${text} from your clipboard into Claude.` : ''}`);
   }
 }
 
-// The folder only grows otherwise; anything older than a week is gone.
+// Details files older than a week are deleted, so the storage folder doesn't grow forever.
 async function deleteOldPicks() {
-  if (!vscode.workspace.workspaceFolders) return;
-  const dir = picksDir();
   try {
-    const names = await fs.promises.readdir(dir);
-    const files = await Promise.all(names.map(async (name) => ({ name, mtimeMs: (await fs.promises.stat(path.join(dir, name))).mtimeMs })));
-    await Promise.all(oldPicks(files, Date.now()).map((name) => fs.promises.unlink(path.join(dir, name))));
+    const names = await fs.promises.readdir(picksDir);
+    const files = await Promise.all(names.map(async (name) => ({ name, mtimeMs: (await fs.promises.stat(path.join(picksDir, name))).mtimeMs })));
+    await Promise.all(oldPicks(files, Date.now()).map((name) => fs.promises.unlink(path.join(picksDir, name))));
   } catch {
     // No folder yet, or a file vanished meanwhile: nothing to clean.
   }
@@ -229,13 +275,15 @@ async function openWithPicker() {
   await openInBrowser(`http://localhost:${proxies.get(targetPort).port}/`);
 }
 
+const RUN = { pick: mention, open: openCode, css: openCss };
+
 const handle = createHandler({
   pickerJs: PICKER_JS,
   ports: PORTS,
   ownPort: () => port,
   lastFocused,
   log: (line) => log.appendLine(line),
-  run: (kind, pick) => (kind === 'open' ? openCode(pick) : mention(pick)),
+  run: (kind, pick) => RUN[kind](pick),
   onError: (err) => vscode.window.showErrorMessage(`Element to Claude: ${err.message}`),
 });
 
@@ -255,6 +303,7 @@ function listen(wanted) {
 function activate(context) {
   focusedAt = vscode.window.state.focused ? Date.now() : 0;
   log = vscode.window.createOutputChannel('Element to Claude');
+  picksDir = path.join((context.storageUri || context.globalStorageUri).fsPath, 'picks');
   const watcher = vscode.workspace.createFileSystemWatcher(SOURCE_GLOB);
   context.subscriptions.push(
     log,

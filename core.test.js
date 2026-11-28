@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { isAllowedOrigin, isAllowedHost, parsePick, renderSnapshot, pickFileName, chooseTarget, cleanLogLine, findComponent, isProjectSource, parseSource, oldPicks } = require('./core');
+const { isAllowedOrigin, isAllowedHost, parsePick, renderSnapshot, pickFileName, chooseTarget, cleanLogLine, findComponent, isProjectSource, parseSource, oldPicks, findRuleLine } = require('./core');
 
 const valid = { url: 'http://localhost:3000/', selector: 'main > button.save', tag: 'button', text: 'Save', html: '<button class="save">Save</button>', styles: { color: 'red' }, components: ['SaveButton'], source: null };
 
@@ -159,4 +159,25 @@ test('oldPicks lists only pick files older than a week', () => {
     { name: '.gitignore', mtimeMs: now - 30 * day },
   ];
   assert.deepEqual(oldPicks(files, now), ['old.md']);
+});
+
+test('findRuleLine finds the rule a selector opens, not a list that only contains it', () => {
+  const css = ['.stack { position: relative; }', '.under, .over { position: absolute; }', '.under { background: #fff; }', '.over { background: red; }', '', '@media (min-width: 600px) {', '  .card  >  p.price { color: blue }', '}'].join('\n');
+  assert.equal(findRuleLine(css, '.over'), 4);
+  assert.equal(findRuleLine(css, '.under, .over'), 2);
+  assert.equal(findRuleLine(css, '.card > p.price'), 7);
+  assert.equal(findRuleLine(css, '.missing'), null);
+});
+
+test('findRuleLine treats the selector as text, never as a pattern', () => {
+  assert.equal(findRuleLine('a { }\n.x\:hover { }', '.*'), null);
+  assert.equal(findRuleLine('.a+.b { }', '.a + .b'), 1);
+});
+
+test('parsePick keeps at most five stylesheet rules with string fields', () => {
+  const rules = [...Array(7)].map((_, i) => ({ file: `/src/${i}.css`, selector: `.r${i}` })).concat([{ file: 1, selector: '.x' }]);
+  const pick = parsePick({ ...valid, rules });
+  assert.equal(pick.rules.length, 5);
+  assert.deepEqual(pick.rules[0], { file: '/src/0.css', selector: '.r0' });
+  assert.deepEqual(parsePick(valid).rules, []);
 });

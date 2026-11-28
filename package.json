@@ -2,7 +2,7 @@
   "name": "element-to-claude",
   "displayName": "Element to Claude",
   "description": "Click any element on your localhost page to @-mention it, with its source line, in the Claude Code panel. Works with React, Vue and Svelte.",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "publisher": "nut-phitsavath",
   "license": "MIT",
   "icon": "icon.png",
@@ -58,7 +58,17 @@
         "command": "elementToClaude.copyScriptTag",
         "title": "Element to Claude: Copy Script Tag"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "Element to Claude",
+      "properties": {
+        "elementToClaude.includeDetails": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Also send the picked element's HTML, text and final CSS values, so Claude can fix layout and colour without guessing. They go in a small file in the extension's own storage, never in your project. Off: a pick mentions only your source line and the CSS rule that styles it."
+        }
+      }
+    }
   },
   "scripts": {
     "test": "node --test core.test.js proxy.test.js sourcemap.test.js server.test.js",

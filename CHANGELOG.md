@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- A pick no longer writes files to your project. It mentions the source line and the CSS rule that styles the element, both files you already have.
+- Alt+Shift+click opens the CSS rule behind an element, such as `.over` in `index.css`.
+- New setting, Include Details (off by default): also sends the element's HTML, text and final CSS values, from a file in the extension's own storage.
+
 ## 0.5.0
 
 - Vue and Svelte: picks name the component file, and Svelte picks the exact template line.

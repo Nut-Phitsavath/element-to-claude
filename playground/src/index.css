@@ -20,6 +20,6 @@ iframe { width: 100%; height: 120px; border: 1px solid #ddd; }
 .stack { position: relative; height: 80px; }
 .under, .over { position: absolute; padding: 12px; border: 1px solid #999; }
 .under { inset: 0 40px 20px 0; background: #fff; }
-.over { inset: 20px 0 0 40px; background: #fde7c7; }
+.over { inset: 20px 0 0 40px; background: #d93025; color: #fff; }
 .tiny { font-size: 9px; }
 .footer { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 24px; background: #1f1f1f; color: #fff; }

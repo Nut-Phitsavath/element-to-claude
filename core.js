@@ -39,7 +39,22 @@ function parsePick(raw) {
     components: (Array.isArray(raw.components) ? raw.components : []).filter((c) => typeof c === 'string').slice(0, 8).map((c) => oneLine(c, 80)),
     source: oneLine(raw.source, 300),
     stack: typeof raw.stack === 'string' ? raw.stack.slice(0, 4000) : '',
+    rules: (Array.isArray(raw.rules) ? raw.rules : [])
+      .filter((r) => r && typeof r.file === 'string' && typeof r.selector === 'string')
+      .slice(0, 5)
+      .map((r) => ({ file: oneLine(r.file, 500), selector: oneLine(r.selector, 300) })),
   };
+}
+
+const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// The line where a rule with exactly this selector starts in a stylesheet, or null.
+// The selector must open the rule, so ".over" doesn't match the ".over" inside ".under, .over {".
+function findRuleLine(css, selector) {
+  const part = (p) => escapeRegExp(p.trim()).replace(/\s*(\\\+|>|~)\s*/g, '\\s*$1\\s*').replace(/\s+/g, '\\s+');
+  const pattern = selector.split(',').map(part).join('\\s*,\\s*');
+  const m = new RegExp(`(?:^|[}/;])[ \\t]*(${pattern})\\s*\\{`, 'm').exec(css);
+  return m ? css.slice(0, m.index + m[0].indexOf(m[1])).split('\n').length : null;
 }
 
 const cleanLogLine = (v) => oneLine(v, 200);
@@ -51,8 +66,9 @@ function renderSnapshot(p) {
   const details = [
     `- Page: ${p.url}`,
     `- Selector: ${p.selector}`,
-    p.components.length && `- React components, innermost first: ${p.components.join(' < ')}`,
+    p.components.length && `- Components, innermost first: ${p.components.join(' < ')}`,
     p.source && `- Source: ${p.source}`,
+    p.cssSource && `- CSS rule: ${p.cssSource}`,
     p.text && `- Text: ${p.text}`,
   ].filter(Boolean);
   return [
@@ -118,4 +134,4 @@ function parseSource(source) {
 const PICK_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const oldPicks = (files, now) => files.filter((f) => f.name.endsWith('.md') && now - f.mtimeMs > PICK_MAX_AGE_MS).map((f) => f.name);
 
-module.exports = { isAllowedOrigin, isAllowedHost, parsePick, renderSnapshot, pickFileName, chooseTarget, cleanLogLine, findComponent, isProjectSource, parseSource, oldPicks };
+module.exports = { isAllowedOrigin, isAllowedHost, parsePick, renderSnapshot, pickFileName, chooseTarget, cleanLogLine, findComponent, isProjectSource, parseSource, oldPicks, findRuleLine };

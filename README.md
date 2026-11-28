@@ -13,16 +13,16 @@ Click an element on your localhost page and it becomes an @-mention in the Claud
 
 1. Run your dev server as usual, for example `npm run dev`.
 2. Click **Element to Claude** in the bottom bar. Your site opens at a new address, such as `localhost:5300` for a server on port 3000.
-3. Picking is already on. Hover to highlight, then click. The mention appears in the Claude panel.
+3. Picking is already on. Hover to highlight, then click. Claude gets @-mentions of the source line that rendered the element and of the CSS rule that styles it, for example `ProductCard.jsx#8` and `index.css#23`.
 4. To pick again, click **Pick for Claude** at the bottom right, or click inside the page and press **Alt+Shift+X** (Option+Shift+X on a Mac).
 5. **Shift+click** to pick several. **Esc** stops picking.
-6. **Alt+click** opens the code instead of mentioning it. If several files match, you choose from a list.
+6. **Alt+click** opens the code instead of mentioning it. **Alt+Shift+click** opens the CSS rule that styles the element. If several files match, you choose from a list.
 
 If something goes wrong, the **Element to Claude** channel in the Output panel shows what the picker did.
 
 In Cursor, use this button and not Cursor's own add-to-chat button, which sends to Cursor's chat.
 
-Each pick is saved to `.element-picks/` in your project. That folder ignores itself in git, picks older than a week are deleted, and it is safe to delete.
+Nothing is written to your project: a pick only mentions files you already have. To also send the element's HTML, text and final CSS values, turn on the **Element to Claude: Include Details** setting. Claude can then fix layout and colour without guessing. Those details go in a small file in the extension's own storage, which is cleaned after a week.
 
 With several editor windows open, the pick goes to the one you used last.
 
@@ -35,7 +35,9 @@ With several editor windows open, the pick goes to the one you used last.
 | React 19 on Next.js with webpack | The line where the component is declared |
 | Svelte 4 and 5 | The template line of the element you clicked |
 | Vue 3 | The component's `.vue` file |
-| Anything else | No source; the HTML, CSS and selector still reach Claude |
+| Anything else | No source line. With Include Details on, the HTML, CSS and selector still reach Claude |
+
+The CSS rule is found for plain CSS, Sass and Less files in the project. Tailwind, inline styles and CSS-in-JS are written in the JSX itself, so the source line already covers them.
 
 ## How it works
 
@@ -49,7 +51,7 @@ Safety:
 
 The port changes, so anything the browser saved in local storage for `localhost:3000` isn't there on `localhost:5300`. A link or login redirect hardcoded to `localhost:3000` in the page leaves the picker address.
 
-If the Claude panel can't be reached, for example after a Claude Code update changes its internal commands, the pick is still saved and `@.element-picks/<file>` is copied for you to paste.
+If the Claude panel can't be reached, for example after a Claude Code update changes its internal commands, the mentions (such as `@src/App.jsx:56`) are copied for you to paste.
 
 ## Test it while you develop
 

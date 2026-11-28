@@ -4,7 +4,8 @@ import { ShadowWidget } from './components/ShadowWidget'
 
 const checks = [
   'Click Element to Claude in the status bar. This page opens on port 7473.',
-  'Hover: the box and label follow the element. Click: two mentions land in Claude, the source line (ProductCard.jsx#10) and a .md note with HTML and styles.',
+  'Hover: the box and label follow the element. Click a price: Claude gets ProductCard.jsx#8, and no file is added to the project.',
+  'Click the Overlapping box: Claude gets App.jsx#56 and index.css#23. Alt+Shift+click it: index.css opens on the .over rule.',
   'Shift+click two product cards: both go in one go.',
   'Alt+click "Add to cart": ProductCard.jsx opens with the cursor on the <button> line, not the top.',
   'Alt+click a badge: components/Badge.jsx opens, not legacy/Badge.jsx, though both declare Badge.',

@@ -3,7 +3,7 @@ const { isAllowedOrigin, isAllowedHost, parsePick, chooseTarget, cleanLogLine } 
 
 const MAX_BODY = 256 * 1024;
 
-// run(kind, pick) does the editor work for a 'pick' or 'open'; ownPort() is this window's port right now.
+// run(kind, pick) does the editor work for a 'pick', 'open' or 'css'; ownPort() is this window's port right now.
 function createHandler({ pickerJs, ports, ownPort, lastFocused, log, run, onError }) {
   let queue = Promise.resolve();
 
@@ -35,7 +35,7 @@ function createHandler({ pickerJs, ports, ownPort, lastFocused, log, run, onErro
       chooseTarget(ownPort(), lastFocused(), ports, probe).then((target) => send(200, JSON.stringify({ port: target })));
       return;
     }
-    if (req.method !== 'POST' || !['/pick', '/open', '/log'].includes(req.url)) return send(404, '{"error":"not found"}');
+    if (req.method !== 'POST' || !['/pick', '/open', '/css', '/log'].includes(req.url)) return send(404, '{"error":"not found"}');
 
     let body = '';
     let tooBig = false;
@@ -60,7 +60,7 @@ function createHandler({ pickerJs, ports, ownPort, lastFocused, log, run, onErro
         return send(400, '{"error":"invalid pick"}');
       }
       // One at a time: each mention needs the active editor to itself.
-      queue = queue.then(() => run(req.url === '/open' ? 'open' : 'pick', pick)).then(
+      queue = queue.then(() => run(req.url.slice(1), pick)).then(
         () => send(200, '{"ok":true}'),
         (err) => {
           onError(err);

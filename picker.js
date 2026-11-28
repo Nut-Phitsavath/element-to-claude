@@ -34,7 +34,7 @@
       #toggle[aria-pressed="true"] { background: #1a73e8; border-color: #1a73e8; color: #fff; }
     </style>
     <div id="box"></div><div id="label"></div><div id="toast" role="status"></div>
-    <button id="toggle" type="button" aria-pressed="false" title="Alt+Shift+X also works. Shift+click to pick several. Alt+click opens the code.">
+    <button id="toggle" type="button" aria-pressed="false" title="Alt+Shift+X also works. Shift+click to pick several. Alt+click opens the code, Alt+Shift+click its CSS.">
       <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M2.5 10v3.5H6"/><path d="M8 8l6 2-2.5 1.5L10 14z" fill="currentColor"/></svg>
       <span id="toggle-text">Pick for Claude</span>
     </button>`;
@@ -127,11 +127,48 @@
     return react.components.length ? react : svelteInfo(el) || vueInfo(el) || react;
   }
 
+  // Stylesheet rules that match this element: ones naming its own class or id first, then the latest in the page first.
+  // Vite tags each dev stylesheet with its file; other sheets give their URL path.
+  function cssRules(el) {
+    const own = [...el.classList].map((c) => `.${CSS.escape(c)}`).concat(el.id ? [`#${CSS.escape(el.id)}`] : []);
+    const direct = (selector) => selector.split(',').some((s) => s.trim().split(/[\s>+~]+/).pop().split(/(?=[.#:[])/).some((t) => own.includes(t)));
+    const found = [];
+    const walk = (rules, file) => {
+      for (const rule of rules) {
+        if (rule.selectorText) {
+          let hit = false;
+          try {
+            hit = el.matches(rule.selectorText);
+          } catch {
+            // Selectors like ::before can't be matched against an element.
+          }
+          if (hit) found.push({ file, selector: rule.selectorText, direct: direct(rule.selectorText) });
+        } else if (rule.cssRules && (!rule.media || matchMedia(rule.media.mediaText).matches)) {
+          walk(rule.cssRules, file);
+        }
+      }
+    };
+    for (const sheet of document.styleSheets) {
+      const file = sheet.ownerNode?.dataset?.viteDevId || (sheet.href ? new URL(sheet.href).pathname : '');
+      if (!file) continue;
+      try {
+        walk(sheet.cssRules, file);
+      } catch {
+        // A stylesheet from another origin can't be read.
+      }
+    }
+    return found
+      .reverse()
+      .sort((a, b) => b.direct - a.direct)
+      .slice(0, 5)
+      .map(({ file, selector }) => ({ file, selector }));
+  }
+
   function snapshot(el) {
     const computed = getComputedStyle(el);
     const styles = {};
     for (const p of STYLE_PROPS) styles[p] = computed.getPropertyValue(p);
-    return { url: location.href, selector: selectorFor(el), tag: el.tagName.toLowerCase(), text: (el.innerText || el.textContent || '').slice(0, 500), html: el.outerHTML.slice(0, 8000), styles, ...frameworkInfo(el) };
+    return { url: location.href, selector: selectorFor(el), tag: el.tagName.toLowerCase(), text: (el.innerText || el.textContent || '').slice(0, 500), html: el.outerHTML.slice(0, 8000), styles, rules: cssRules(el), ...frameworkInfo(el) };
   }
 
   function say(message, isError) {
@@ -142,18 +179,21 @@
     toastTimer = setTimeout(() => (toast.style.display = 'none'), isError ? 6000 : 2500);
   }
 
-  async function send(el, openCode) {
+  // mode is 'pick' (mention in Claude), 'open' (the JSX) or 'css' (the stylesheet rule).
+  const WORDS = { pick: ['Mentioned in Claude', 'mention'], open: ['Opening the code for', 'open the code for'], css: ['Opening the CSS for', 'open the CSS for'] };
+  async function send(el, mode) {
     const name = describe(el);
-    if (openCode) say(`Opening the code for ${name}`);
+    const [done, verb] = WORDS[mode];
+    if (mode !== 'pick') say(`${done} ${name}`);
     try {
       const { port } = await api('/target').then((r) => r.json());
-      const res = await fetch(`http://127.0.0.1:${port}/${openCode ? 'open' : 'pick'}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(snapshot(el)) });
+      const res = await fetch(`http://127.0.0.1:${port}/${mode}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(snapshot(el)) });
       if (!res.ok) throw new Error((await res.json()).error || `HTTP ${res.status}`);
-      if (!openCode) say(`Mentioned in Claude: ${name}`);
-      report(`${openCode ? 'opened code for' : 'picked'} ${name}`);
+      if (mode === 'pick') say(`${done}: ${name}`);
+      report(`${mode} ${name}`);
     } catch (err) {
-      say(`Could not ${openCode ? 'open the code for' : 'mention'} ${name}: ${err.message}`, true);
-      report(`${openCode ? 'open' : 'pick'} failed ${name}: ${err.message}`);
+      say(`Could not ${verb} ${name}: ${err.message}`, true);
+      report(`${mode} failed ${name}: ${err.message}`);
     }
   }
 
@@ -201,8 +241,9 @@
     swallow(e);
     const el = e.target instanceof Element ? e.target : current;
     if (!el) return;
-    if (!e.shiftKey) setPicking(false);
-    send(el, e.altKey);
+    // Alt+Shift+click opens the CSS, so Shift only keeps picking on for plain mentions.
+    if (!e.shiftKey || e.altKey) setPicking(false);
+    send(el, e.altKey ? (e.shiftKey ? 'css' : 'open') : 'pick');
   }, true);
 
   addEventListener('keydown', (e) => {

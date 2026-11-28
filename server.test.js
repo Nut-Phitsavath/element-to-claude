@@ -48,3 +48,9 @@ test('the picker script is served to any page, since a script tag sends no Origi
   assert.equal(res.status, 200);
   assert.equal(await res.text(), 'console.log(1)');
 });
+
+test('alt+shift+click asks for the stylesheet rule', async (t) => {
+  const { runs, post } = await setup(t);
+  await post('/css', { Origin: 'http://localhost:5300' });
+  assert.equal(runs[0].kind, 'css');
+});

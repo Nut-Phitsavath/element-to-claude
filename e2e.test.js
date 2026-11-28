@@ -10,6 +10,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { pathToFileURL } = require('url');
 const { startProxy } = require('./proxy');
+const { findRuleLine } = require('./core');
 const { createHandler } = require('./server');
 const { parseFrame, findSourceMap, originalPosition, sourcePath } = require('./sourcemap');
 
@@ -175,6 +176,26 @@ test('picking in a real browser', { skip, timeout: 120000 }, async (t) => {
     assert.equal(kind, 'open');
     const want = lineOf('src/App.jsx', '<div className="over">');
     assert.deepEqual(await sourceOf(pick), { file: 'src/App.jsx', ...want });
+  });
+
+  await t.test('a pick names the stylesheet rule that styles the element, down to its line', async () => {
+    await open();
+    await click('.stack .over');
+    const [{ pick }] = await nextPicks(1);
+    // .over is the rule for this box; ".under, .over" also matches but comes earlier in the file.
+    assert.equal(pick.rules[0].selector, '.over');
+    assert.match(pick.rules[0].file, /playground\/src\/index\.css$/);
+    assert.ok(pick.rules.some((r) => r.selector === '.under, .over'));
+    const css = fs.readFileSync(path.join(PLAYGROUND, 'src/index.css'), 'utf8');
+    assert.equal(findRuleLine(css, pick.rules[0].selector), lineOf('src/index.css', '.over { inset').line);
+  });
+
+  await t.test('alt+shift+click asks for the CSS and stops picking', async () => {
+    await open();
+    await click('.stack .over', ALT | SHIFT);
+    const [{ kind }] = await nextPicks(1);
+    assert.equal(kind, 'css');
+    assert.equal(await picking(), false);
   });
 
   await t.test('shift+click picks several and keeps picking on', async () => {
