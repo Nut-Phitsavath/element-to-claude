@@ -7,3 +7,4 @@ fixtures/**
 .element-picks/**
 .gitignore
 playground-next/**
+scripts/**

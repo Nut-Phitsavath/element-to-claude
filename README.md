@@ -2,7 +2,7 @@
 
 Click an element on your localhost page and it becomes an @-mention in the Claude Code chat panel, together with the source line that rendered it. Works in VS Code and Cursor. Your project files don't change.
 
-<!-- Add a 10-second demo GIF here: click an element, it appears in the Claude panel. -->
+![Hover an element to see its React component, press ↑ to pick the parent, click to @-mention it in Claude Code](docs/demo.gif)
 
 ## What you need
 
@@ -17,15 +17,15 @@ Click an element on your localhost page and it becomes an @-mention in the Claud
 4. To pick again, click **Pick for Claude** at the bottom right, or click inside the page and press **Alt+Shift+X** (Option+Shift+X on a Mac).
 5. **Shift+click** to pick several. **Esc** stops picking.
 6. Hit a child when you wanted its container? Press **↑** (or hold **Alt** and scroll up) to move the highlight to the parent, **↓** to go back, then click.
-7. **Alt+click** opens the code instead of mentioning it. **Alt+Shift+click** opens the CSS rule that styles the element. If several files match, you choose from a list.
+7. **Alt+click** opens the code instead of mentioning it, for small changes you make yourself. On text, it lands where that text is written, already selected: Alt+click "Add to cart", type the new label, save. **Alt+Shift+click** lists the CSS rule's values (`background: #1f1f1f`, `color: #fff`…) and selects the one you choose, ready to type over.
 
-Inside a shared component, the element's own line isn't where its text comes from. The "New" on a product card is written as `{children}` in `Badge.jsx`, but set as `tag="New"` in `App.jsx`. So Alt+click then lists the element and each place its component is used, and a pick also mentions the outermost of those, so Claude can change the text without searching.
+Inside a shared component, the element's own line isn't where its text comes from. The "New" on a product card is written as `{children}` in `Badge.jsx`, but set as `tag="New"` in `App.jsx`. Alt+click on that text selects `New` in `App.jsx`. On anything that isn't text, Alt+click lists the element, each place its component is used and the CSS rule. A pick mentions the call site only when the clicked text was passed in there, so a request about looks stays at two mentions.
 
 If something goes wrong, the **Element to Claude** channel in the Output panel shows what the picker did.
 
 In Cursor, use this button and not Cursor's own add-to-chat button, which sends to Cursor's chat.
 
-Nothing is written to your project: a pick only mentions files you already have. To also send the element's HTML, text and final CSS values, turn on the **Element to Claude: Include Details** setting. Claude can then fix layout and colour without guessing. Those details go in a small file in the extension's own storage, which is cleaned after a week.
+Nothing is written to your project, and no page content goes to Claude: a pick only @-mentions lines in files you already have, so Claude reads exactly those and nothing more.
 
 With several editor windows open, the pick goes to the one you used last.
 
@@ -38,7 +38,7 @@ With several editor windows open, the pick goes to the one you used last.
 | React 19 on Next.js with webpack | The line where the component is declared |
 | Svelte 4 and 5 | The template line of the element you clicked |
 | Vue 3 | The component's `.vue` file |
-| Anything else | No source line. With Include Details on, the HTML, CSS and selector still reach Claude |
+| Anything else | The CSS rule if one is found; otherwise the picker says no source was found |
 
 The CSS rule is found for plain CSS, Sass and Less files in the project, including the built CSS files Next.js serves, which are mapped back through their source maps. Tailwind, inline styles and CSS-in-JS are written in the JSX itself, so the source line already covers them.
 
@@ -63,6 +63,8 @@ If the Claude panel can't be reached, for example after a Claude Code update cha
 3. In that window, click **Element to Claude** in the bottom bar and work through the checklist on the page.
 
 Unit tests: `npm test`. End-to-end tests: `npm run test:e2e` opens the Vite playground and a Next.js app (`playground-next/`) in headless Chrome through the real proxy and picker, clicks elements, and checks each pick down to its source line. It needs Chrome (or `CHROME_PATH`) and `npm install` in both playground folders, and takes about 30 seconds. A `next dev` you already have running for `playground-next/` is reused.
+
+Demo GIF: `docs/demo.gif` is the browser clip from `npm run demo:gif` (written to `docs/demo-browser.gif`; needs the playground running, Chrome and ffmpeg) followed by a screen recording of the pick landing in Claude Code in Cursor.
 
 ## Release it
 

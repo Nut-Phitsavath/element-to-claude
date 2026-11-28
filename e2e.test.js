@@ -11,7 +11,7 @@ const { spawn, spawnSync } = require('child_process');
 const net = require('net');
 const { pathToFileURL } = require('url');
 const { startProxy } = require('./proxy');
-const { findRuleLine } = require('./core');
+const { findRuleLine, findText, ruleDeclarations } = require('./core');
 const { createHandler } = require('./server');
 const { positionFromStack, stylesheetSource } = require('./sourcemap');
 
@@ -177,8 +177,10 @@ test('picking in a real browser', { skip, timeout: 120000 }, async (t) => {
     assert.equal(pick.tag, 'p');
     assert.match(pick.selector, /article:nth-of-type\(1\) > p$/);
     assert.deepEqual(pick.components.slice(0, 2), ['ProductCard', 'App']);
+    // No HTML or styles leave the page; the text only helps find the code (the price is passed in by App, so its call site is marked).
+    assert.equal(pick.html, undefined);
     assert.equal(pick.text, '$3.50');
-    assert.ok(pick.styles.color, 'computed styles are sent');
+    assert.deepEqual(pick.owners.map((o) => o.hasText), [true]);
     const want = lineOf('src/components/ProductCard.jsx', '<p className="price">');
     assert.deepEqual(await sourceOf(pick), { file: 'src/components/ProductCard.jsx', ...want });
     assert.equal(await picking(), false, 'a plain click stops picking');
@@ -204,6 +206,29 @@ test('picking in a real browser', { skip, timeout: 120000 }, async (t) => {
     assert.ok(pick.rules.some((r) => r.selector === '.under, .over'));
     const css = fs.readFileSync(path.join(PLAYGROUND, 'src/index.css'), 'utf8');
     assert.equal(findRuleLine(css, pick.rules[0].selector), lineOf('src/index.css', '.over { inset').line);
+    assert.equal(pick.rules[0].shared, false);
+  });
+
+  await t.test('a rule that does not name the element, like input, select, button, is marked shared', async () => {
+    await open();
+    await click('.grid > :nth-child(1) button');
+    const [{ pick }] = await nextPicks(1);
+    assert.equal(pick.rules[0].selector, 'input, select, button');
+    assert.equal(pick.rules[0].shared, true);
+    // "Add to cart" is written in ProductCard itself: no call site passed it in, and Alt+click lands on the element's own line.
+    assert.equal(pick.text, 'Add to cart');
+    assert.deepEqual(pick.owners.map((o) => o.hasText), [false]);
+    const el = await sourceOf(pick);
+    const src = fs.readFileSync(path.join(PLAYGROUND, el.file), 'utf8');
+    assert.deepEqual(findText(src, el.line, pick.text), { ...lineOf(el.file, 'Add to cart'), length: 11 });
+  });
+
+  await t.test('Alt+Shift+click values: the .badge rule lists its declarations with each value located', async () => {
+    const css = fs.readFileSync(path.join(PLAYGROUND, 'src/index.css'), 'utf8');
+    const decls = ruleDeclarations(css, findRuleLine(css, '.badge'));
+    const bg = decls.find((d) => d.prop === 'background');
+    assert.equal(bg.value, '#1f1f1f');
+    assert.equal(css.split('\n')[bg.line - 1].slice(bg.column - 1, bg.column - 1 + bg.length), '#1f1f1f');
   });
 
   await t.test('a badge knows where <Badge> and <ProductCard tag="New"> are used, so its text can be traced', async () => {
@@ -214,6 +239,13 @@ test('picking in a real browser', { skip, timeout: 120000 }, async (t) => {
     assert.deepEqual(pick.owners.map((o) => o.name), ['Badge', 'ProductCard']);
     assert.deepEqual(await sourceOf(pick.owners[0]), { file: 'src/components/ProductCard.jsx', ...lineOf('src/components/ProductCard.jsx', '<Badge>') });
     assert.deepEqual(await sourceOf(pick.owners[1]), { file: 'src/App.jsx', ...lineOf('src/App.jsx', '<ProductCard name="Iced latte"') });
+    // Both got "New" as a prop; the outermost call site is where it is written, so Alt+click selects it there.
+    assert.equal(pick.text, 'New');
+    assert.deepEqual(pick.owners.map((o) => o.hasText), [true, true]);
+    const call = await sourceOf(pick.owners[1]);
+    const app = fs.readFileSync(path.join(PLAYGROUND, 'src/App.jsx'), 'utf8');
+    const want = lineOf('src/App.jsx', '<ProductCard name="Iced latte"');
+    assert.deepEqual(findText(app, call.line, 'New'), { line: want.line, column: app.split('\n')[want.line - 1].indexOf('"New"') + 2, length: 3 });
   });
 
   await t.test('an element written in the root component has no call sites to offer', async () => {
@@ -236,7 +268,7 @@ test('picking in a real browser', { skip, timeout: 120000 }, async (t) => {
     await click('.grid > :nth-child(1) h3', SHIFT);
     await click('.grid > :nth-child(3) h3', SHIFT);
     const got = await nextPicks(2);
-    assert.deepEqual(got.map((g) => g.pick.text), ['Iced latte', 'Matcha']);
+    assert.deepEqual(got.map((g) => g.pick.selector.match(/article:nth-of-type\((\d)\) > h3$/)?.[1]), ['1', '3']);
     assert.equal(await picking(), true);
   });
 

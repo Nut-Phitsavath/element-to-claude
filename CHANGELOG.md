@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.11.0
+
+- Alt+click on text lands where that text is written, selected: `New` in `tag="New"`, or `Add to cart` in the button. Type, save, done, with no chat.
+- Alt+Shift+click lists the CSS rule's values and selects the one you pick, ready to type over.
+- A pick mentions a call site only when the clicked text was passed in there, so most picks are two mentions instead of three.
+- To do this the picker reads the clicked element's text again (up to 120 characters), only to find it in your source. It is still never sent to Claude.
+
+## 0.10.0
+
+- Removed the Include Details setting and its snapshot file. A pick is only @-mentions of lines in your own files, which keeps the chat short. The page's HTML, text and computed styles are no longer collected at all.
+
+## 0.9.2
+
+- A CSS rule that doesn't name the element's own class or id, such as `input, select, button`, is labelled shared in the Alt+click list, since changing it restyles other elements too.
+
+## 0.9.1
+
+- The Alt+click list also offers the CSS rule that styles the element, next to the element and its call sites. Alt+Shift+click still opens the rule directly.
+
 ## 0.9.0
 
 - Pick the parent: while hovering, ↑ or Alt+scroll up moves the highlight to the containing element, ↓ or Alt+scroll down goes back. Click or Alt+click then uses that level.

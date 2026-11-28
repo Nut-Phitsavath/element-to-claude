@@ -1,9 +1,8 @@
 const vscode = require('vscode');
 const http = require('http');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
-const { renderSnapshot, pickFileName, findComponent, isProjectSource, parseSource, oldPicks, findRuleLine } = require('./core');
+const { findComponent, isProjectSource, parseSource, findRuleLine, findText, ruleDeclarations } = require('./core');
 const { startProxy, findOpenPorts, isHttps } = require('./proxy');
 const { matchWorkspaceFile, positionFromStack, stylesheetSource } = require('./sourcemap');
 const { createHandler } = require('./server');
@@ -18,8 +17,6 @@ let server = null;
 let port = null;
 let focusedAt = 0;
 let log = { appendLine() {} };
-// The extension's own storage, outside the project: the only place a details file is ever written.
-let picksDir = path.join(os.tmpdir(), 'element-to-claude');
 
 // path -> text, so a pick doesn't re-read every source file. The watcher in activate() drops stale entries.
 // shortcut: keeps the project's source text in memory, fine for apps up to tens of MB of code; bound it if users report memory use.
@@ -106,7 +103,7 @@ async function resolveChain(pick) {
     try {
       const pos = await positionFromStack(owner.stack, io(get));
       const file = pos && (await findWorkspaceFile(pos.rel, false));
-      if (file && file !== CANCELLED) chain.push({ file, line: pos.line, column: pos.column, name: owner.name });
+      if (file && file !== CANCELLED) chain.push({ file, line: pos.line, column: pos.column, name: owner.name, hasText: owner.hasText });
     } catch (err) {
       log.appendLine(`call site lookup failed for <${owner.name}>: ${err.message}`);
     }
@@ -127,7 +124,7 @@ async function resolveRule(pick, ask) {
       if (file === CANCELLED) return CANCELLED;
       if (!file) continue;
       const line = findRuleLine(await fs.promises.readFile(file, 'utf8'), rule.selector);
-      if (line) return { file, line, column: 1, selector: rule.selector };
+      if (line) return { file, line, column: 1, selector: rule.selector, shared: rule.shared };
     } catch (err) {
       log.appendLine(`stylesheet lookup failed for ${rule.file}: ${err.message}`);
     }
@@ -135,21 +132,55 @@ async function resolveRule(pick, ask) {
   return null;
 }
 
-function openAt(file, line, column) {
+// With a length, that much is selected, so typing replaces it.
+function openAt(file, line, column, length = 0) {
   const at = new vscode.Position(line - 1, Math.max(0, column - 1));
   // A browser or Claude tab stays visible: the code opens beside it, not over it.
   const inEditor = vscode.window.tabGroups.activeTabGroup.activeTab?.input instanceof vscode.TabInputText;
-  return vscode.window.showTextDocument(vscode.Uri.file(file), { preview: true, selection: new vscode.Range(at, at), viewColumn: inEditor ? vscode.ViewColumn.Active : vscode.ViewColumn.Beside });
+  return vscode.window.showTextDocument(vscode.Uri.file(file), { preview: true, selection: new vscode.Range(at, at.translate(0, length)), viewColumn: inEditor ? vscode.ViewColumn.Active : vscode.ViewColumn.Beside });
+}
+
+// The editor's copy, so unsaved changes count.
+const docText = async (file) => (await vscode.workspace.openTextDocument(vscode.Uri.file(file))).getText();
+
+// Where the clicked text is written: at the call site that passed it in as a prop (outermost first), else in the element's own JSX.
+async function textSpot(pick, exact, chain) {
+  if (!pick.text) return null;
+  for (const place of [...chain.filter((c) => c.hasText).reverse(), exact]) {
+    const hit = findText(await docText(place.file), place.line || 1, pick.text);
+    if (hit) return { file: place.file, ...hit };
+  }
+  return null;
+}
+
+// Offers the rule's declarations and selects the chosen value, ready to type over. One declaration opens straight away.
+async function openRule(rule) {
+  const decls = ruleDeclarations(await docText(rule.file), rule.line);
+  if (decls.length < 2) return decls.length ? openAt(rule.file, decls[0].line, decls[0].column, decls[0].length) : openAt(rule.file, rule.line, 1);
+  const where = vscode.workspace.asRelativePath(rule.file);
+  const items = decls.map((d) => ({ label: `${d.prop}: ${d.value}`, description: `${where}:${d.line}`, d }));
+  const placeHolder = rule.shared ? `Change which value? ${rule.selector} is shared: it restyles other elements too` : `Change which value of ${rule.selector}?`;
+  const chosen = await vscode.window.showQuickPick(items, { placeHolder });
+  if (chosen) await openAt(rule.file, chosen.d.line, chosen.d.column, chosen.d.length);
 }
 
 async function openCode(pick) {
   const exact = await resolveSource(pick, true);
   if (exact === CANCELLED) return;
   if (exact) {
-    const chain = (await resolveChain(pick)).filter((c) => !(samePath(c.file, exact.file) && c.line === exact.line));
-    if (!chain.length) return openAt(exact.file, exact.line || 1, exact.column);
-    // Inside a shared component, the element's own line isn't where its text or props come from: offer the call sites too.
-    const choices = [{ ...exact, what: 'the element itself' }, ...chain.map((c) => ({ ...c, what: `where <${c.name}> is used` }))];
+    const [allChain, rule] = await Promise.all([resolveChain(pick), resolveRule(pick, false)]);
+    const chain = allChain.filter((c) => !(samePath(c.file, exact.file) && c.line === exact.line));
+    // Clicked text goes straight to where it is written, selected: the quickest way to change a label yourself.
+    const spot = await textSpot(pick, exact, chain);
+    if (spot) return openAt(spot.file, spot.line, spot.column, spot.length);
+    // Inside a shared component, the element's own line isn't where its text or props come from, and its look is in the stylesheet:
+    // offer the call sites and the CSS rule too. With nothing else to offer, the element opens straight away.
+    const choices = [
+      { ...exact, what: 'the element itself' },
+      ...chain.map((c) => ({ ...c, what: `where <${c.name}> is used` })),
+      ...(rule ? [{ ...rule, what: rule.shared ? `the shared CSS rule ${rule.selector}: changing it restyles other elements too` : `the CSS rule ${rule.selector}` }] : []),
+    ];
+    if (choices.length === 1) return openAt(exact.file, exact.line || 1, exact.column);
     const items = await Promise.all(
       choices.map(async (c) => ({
         label: `${vscode.workspace.asRelativePath(c.file)}:${c.line}`,
@@ -158,8 +189,9 @@ async function openCode(pick) {
         target: c,
       })),
     );
-    const chosen = await vscode.window.showQuickPick(items, { placeHolder: 'Open the element, or where its component is used (for its text and props)' });
+    const chosen = await vscode.window.showQuickPick(items, { placeHolder: 'Open the element, where its component is used (text and props), or its CSS rule (look)' });
     if (!chosen) return;
+    if (chosen.target === choices[choices.length - 1] && rule) return openRule(rule);
     return openAt(chosen.target.file, chosen.target.line || 1, chosen.target.column);
   }
   const found = await locate(pick.components);
@@ -178,7 +210,7 @@ async function openCss(pick) {
   const rule = await resolveRule(pick, true);
   if (rule === CANCELLED) return;
   if (!rule) throw new Error('no stylesheet rule in this project styles it. Tailwind, inline and CSS-in-JS styles live in the JSX: use Alt+click');
-  await openAt(rule.file, rule.line, 1);
+  await openRule(rule);
 }
 
 const samePath = (a, b) => typeof a === 'string' && a.toLowerCase() === b.toLowerCase();
@@ -203,73 +235,34 @@ async function mentionFile(file, line) {
   }
 }
 
-// Newer Claude Code adds a whole file without showing it first; older versions only mention the active editor.
-async function mentionWholeFile(file) {
-  const commands = await vscode.commands.getCommands(true);
-  if (commands.includes('claude-vscode.addToChat')) return vscode.commands.executeCommand('claude-vscode.addToChat', vscode.Uri.file(file));
-  return mentionFile(file);
-}
-
-// Mentions only files the project already has: the element's source line and the CSS rule that styles it.
-// The HTML and computed CSS travel as a file only when the user turns on includeDetails, and that file lives outside the project.
+// Mentions only files the project already has: the element's source line, where its component is used, and the CSS rule.
 async function mention(pick) {
   const rel = (f, line) => vscode.workspace.asRelativePath(f) + (line ? `:${line}` : '');
   const mentions = [];
   const exact = await resolveSource(pick, false);
   if (exact) {
     mentions.push(exact);
-    pick.source = rel(exact.file, exact.line);
-    // The outermost call site is where a shared component gets its text and props, e.g. <ProductCard tag="New">.
-    const top = (await resolveChain(pick)).pop();
-    if (top && !(samePath(top.file, exact.file) && top.line === exact.line)) {
-      mentions.push(top);
-      pick.usedAt = `${rel(top.file, top.line)} (<${top.name}>)`;
-    }
+    // The call site that passed the clicked text in as a prop (tag="New"), outermost first. Text written in the element itself needs no extra mention.
+    const top = (await resolveChain(pick)).filter((c) => c.hasText).pop();
+    if (top && !(samePath(top.file, exact.file) && top.line === exact.line)) mentions.push(top);
   } else {
     const found = await locate(pick.components).catch(() => null);
-    if (found) {
-      // Several files declaring the name are all mentioned: Claude can tell which one the page uses.
-      mentions.push(...found.matches.slice(0, 3).map((m) => ({ file: m.path, line: m.line })));
-      pick.source = found.matches.slice(0, 3).map((m) => rel(m.path, m.line)).join(' or ');
-    }
+    // Several files declaring the name are all mentioned: Claude can tell which one the page uses.
+    if (found) mentions.push(...found.matches.slice(0, 3).map((m) => ({ file: m.path, line: m.line })));
   }
   const rule = await resolveRule(pick, false);
-  if (rule) {
-    mentions.push(rule);
-    pick.cssSource = `${rel(rule.file, rule.line)} (${rule.selector})`;
-  }
-
-  const details = vscode.workspace.getConfiguration('elementToClaude').get('includeDetails');
-  if (!mentions.length && !details) {
-    throw new Error('no source file found for it in this project. Turn on the "Element to Claude: Include Details" setting to send its HTML and CSS instead');
-  }
+  if (rule) mentions.push(rule);
+  if (!mentions.length) throw new Error('no source file or stylesheet in this project matches it');
 
   try {
     for (const m of mentions) await mentionFile(m.file, m.line);
-    if (details) {
-      fs.mkdirSync(picksDir, { recursive: true });
-      const file = path.join(picksDir, pickFileName(pick));
-      fs.writeFileSync(file, renderSnapshot(pick));
-      await mentionWholeFile(file);
-    }
     await vscode.commands.executeCommand('claude-vscode.focus');
   } catch (err) {
     // These Claude Code commands are internal and could be renamed, so say what to mention by hand.
     log.appendLine(`mention failed: ${err.message}`);
     const text = mentions.map((m) => `@${rel(m.file, m.line)}`).join(' ');
-    if (text) await vscode.env.clipboard.writeText(text);
-    throw new Error(`couldn't reach the Claude panel.${text ? ` Paste ${text} from your clipboard into Claude.` : ''}`);
-  }
-}
-
-// Details files older than a week are deleted, so the storage folder doesn't grow forever.
-async function deleteOldPicks() {
-  try {
-    const names = await fs.promises.readdir(picksDir);
-    const files = await Promise.all(names.map(async (name) => ({ name, mtimeMs: (await fs.promises.stat(path.join(picksDir, name))).mtimeMs })));
-    await Promise.all(oldPicks(files, Date.now()).map((name) => fs.promises.unlink(path.join(picksDir, name))));
-  } catch {
-    // No folder yet, or a file vanished meanwhile: nothing to clean.
+    await vscode.env.clipboard.writeText(text);
+    throw new Error(`couldn't reach the Claude panel. Paste ${text} from your clipboard into Claude.`);
   }
 }
 
@@ -350,7 +343,6 @@ function listen(wanted) {
 function activate(context) {
   focusedAt = vscode.window.state.focused ? Date.now() : 0;
   log = vscode.window.createOutputChannel('Element to Claude');
-  picksDir = path.join((context.storageUri || context.globalStorageUri).fsPath, 'picks');
   const watcher = vscode.workspace.createFileSystemWatcher(SOURCE_GLOB);
   context.subscriptions.push(
     log,
@@ -377,8 +369,6 @@ function activate(context) {
   context.subscriptions.push(button);
   // Only web projects get the button; the command palette entry works everywhere.
   vscode.workspace.findFiles('**/package.json', '**/node_modules/**', 1).then((found) => found.length && button.show());
-
-  deleteOldPicks();
 
   // Each Cursor window takes its own port. /target routes a pick to the one focused last.
   (async () => {

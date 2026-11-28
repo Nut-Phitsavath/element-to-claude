@@ -15,7 +15,6 @@
     fetch(`http://127.0.0.1:${OWN_PORT}${path}`, init).catch((err) => (OWN_PORT === BASE_PORT ? Promise.reject(err) : fetch(`http://127.0.0.1:${BASE_PORT}${path}`, init)));
   const report = (message) => api('/log', { method: 'POST', body: message }).catch(() => {});
 
-  const STYLE_PROPS = ['display', 'position', 'width', 'height', 'margin', 'padding', 'gap', 'flex-direction', 'justify-content', 'align-items', 'grid-template-columns', 'color', 'background-color', 'font-family', 'font-size', 'font-weight', 'line-height', 'text-align', 'border', 'border-radius', 'box-shadow', 'opacity', 'z-index'];
 
   const host = document.createElement('div');
   host.setAttribute('data-element-to-claude', '');
@@ -90,12 +89,16 @@
       if (!components.length) continue;
       // Where each component around the element is used, nearest first: <Badge> in ProductCard, then <ProductCard> in App.
       // The root component is left out, since where it's mounted (createRoot) is never what anyone wants to change.
+      // hasText: the component got the clicked text as a prop (tag="New"), so that text is written at its call site.
+      const text = ownText(el);
       const owners = [];
       for (let o = fiber._debugOwner; o && owners.length < 3; o = o._debugOwner || o.owner) {
         if (!(o._debugOwner || o.owner)) break;
         const name = o.name || o.type?.displayName || o.type?.name;
         const stack = o._debugStack?.stack || o.debugStack?.stack;
-        if (name && stack) owners.push({ name, stack });
+        const props = o.memoizedProps || o.props || {};
+        const hasText = !!text && Object.values(props).some((v) => (typeof v === 'string' || typeof v === 'number') && String(v).trim() === text);
+        if (name && stack) owners.push({ name, stack, hasText });
       }
       const s = fiber._debugSource;
       // React 19 dropped _debugSource; _debugStack says where this element's JSX ran, which the extension maps back to the source line.
@@ -170,14 +173,19 @@
       .reverse()
       .sort((a, b) => b.direct - a.direct)
       .slice(0, 5)
-      .map(({ file, selector }) => ({ file, selector }));
+      // shared: the rule doesn't name this element's own class or id, so it styles other elements too (input, select, button).
+      .map(({ file, selector, direct }) => ({ file, selector, shared: !direct }));
   }
 
+  // The text of an element with no child elements, short enough to be a literal in the source ("New", "Add to cart").
+  function ownText(el) {
+    const t = el.children.length ? '' : (el.textContent || '').trim();
+    return t.length <= 120 ? t : '';
+  }
+
+  // Only what finds the element in the code. The text is used to find where it is written and is never sent to Claude.
   function snapshot(el) {
-    const computed = getComputedStyle(el);
-    const styles = {};
-    for (const p of STYLE_PROPS) styles[p] = computed.getPropertyValue(p);
-    return { url: location.href, selector: selectorFor(el), tag: el.tagName.toLowerCase(), text: (el.innerText || el.textContent || '').slice(0, 500), html: el.outerHTML.slice(0, 8000), styles, rules: cssRules(el), ...frameworkInfo(el) };
+    return { url: location.href, selector: selectorFor(el), tag: el.tagName.toLowerCase(), text: ownText(el), rules: cssRules(el), ...frameworkInfo(el) };
   }
 
   function say(message, isError) {

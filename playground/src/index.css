@@ -9,7 +9,7 @@ section { margin: 32px 0; }
 .card { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 16px; display: grid; gap: 8px; }
 .thumb { height: 100px; border-radius: 6px; background: #e8eef7; }
 .card h3 { margin: 0; }
-.price { margin: 0; color: #555; }
+.price { margin: 0; color: #555555; }
 .badge { justify-self: start; font-size: 12px; padding: 2px 8px; border-radius: 99px; background: #1f1f1f; color: #fff; }
 .form { display: grid; gap: 12px; max-width: 360px; }
 .form label { display: grid; gap: 4px; }
