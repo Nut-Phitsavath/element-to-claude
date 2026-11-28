@@ -7,6 +7,7 @@ const checks = [
   'Hover: the box and label follow the element. Click a price: Claude gets ProductCard.jsx#8, App.jsx#39 (where the price is set) and index.css#12, and no file is added to the project.',
   'Click the Overlapping box: Claude gets App.jsx#56 and index.css#23. Alt+Shift+click it: index.css opens on the .over rule.',
   'Shift+click two product cards: both go in one go.',
+  'Hover a price, press ↑ (or Alt+scroll up): the highlight grows to the whole card. ↓ goes back. Click picks the card.',
   'Alt+click "Add to cart", then Enter: ProductCard.jsx opens with the cursor on the <button> line, not the top.',
   'Alt+click a badge: a list offers Badge.jsx (the element), ProductCard.jsx (where <Badge> is used) and App.jsx (where tag="New" is set).',
   'Alt+click the Overlapping box: the cursor lands on that exact element in a long line of App.jsx.',

@@ -137,6 +137,14 @@ async function harness(t, devPort) {
     await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button: 'left', clickCount: 1, modifiers });
   };
   const key = (k, code, keyCode, modifiers = 0) => cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code, windowsVirtualKeyCode: keyCode, modifiers });
+  // Moves the mouse onto an element; wheel() then scrolls where the mouse is.
+  let mouse = { x: 0, y: 0 };
+  const hover = async (selector) => {
+    mouse = await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', ...mouse });
+  };
+  const wheel = (deltaY, modifiers = 0) => cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', ...mouse, deltaX: 0, deltaY, modifiers });
+  const label = () => ui(`r.getElementById('label').textContent`);
   const nextPicks = (n) => until(() => picks.length >= n && picks.splice(0, n), `${n} pick(s)`);
 
   // A cold Vite server optimizes dependencies on the first visit and then reloads the page,
@@ -144,7 +152,7 @@ async function harness(t, devPort) {
   await cdp('Page.navigate', { url: pageUrl });
   await until(() => evaluate("!!document.querySelector('.card')"), 'the first load');
   await sleep(2000);
-  return { picks, errors, evaluate, until, ui, picking, open, click, key, nextPicks };
+  return { picks, errors, evaluate, until, ui, picking, open, click, key, nextPicks, hover, wheel, label };
 }
 
 test('picking in a real browser', { skip, timeout: 120000 }, async (t) => {
@@ -154,7 +162,7 @@ test('picking in a real browser', { skip, timeout: 120000 }, async (t) => {
   await vite.listen();
   t.after(() => vite.close());
   const devPort = vite.httpServer.address().port;
-  const { picks, errors, evaluate, until, ui, picking, open, click, key, nextPicks } = await harness(t, devPort);
+  const { picks, errors, evaluate, until, ui, picking, open, click, key, nextPicks, hover, wheel, label } = await harness(t, devPort);
 
   await t.test('the picker is on when the page first opens', async () => {
     await open();
@@ -268,6 +276,37 @@ test('picking in a real browser', { skip, timeout: 120000 }, async (t) => {
     await key('Escape', 'Escape', 27);
     await open({ fresh: false });
     assert.equal(await picking(), false);
+  });
+
+  await t.test('↑ picks the parent and ↓ goes back, then a click picks that level', async () => {
+    await open();
+    await hover('.grid > :nth-child(1) .price');
+    assert.match(await label(), /^p\.price/);
+    await key('ArrowUp', 'ArrowUp', 38);
+    assert.match(await label(), /^article\.card/);
+    await key('ArrowDown', 'ArrowDown', 40);
+    assert.match(await label(), /^p\.price/);
+    await key('ArrowUp', 'ArrowUp', 38);
+    await click('.grid > :nth-child(1) .price');
+    const [{ pick }] = await nextPicks(1);
+    assert.equal(pick.tag, 'article');
+    assert.equal(pick.components[0], 'ProductCard');
+  });
+
+  await t.test('Alt+scroll climbs one level per notch; a plain scroll leaves the level alone', async () => {
+    await open();
+    await hover('.grid > :nth-child(1) .price');
+    await wheel(-100, ALT);
+    await until(async () => /^article\.card/.test(await label()), 'Alt+scroll up to reach the card');
+    await sleep(200);
+    await wheel(-100, ALT);
+    await until(async () => /^div\.grid/.test(await label()), 'a second notch to reach the grid');
+    await sleep(200);
+    await wheel(100, ALT);
+    await until(async () => /^article\.card/.test(await label()), 'Alt+scroll down to come back to the card');
+    await wheel(100);
+    await sleep(300);
+    assert.match(await label(), /^article\.card/);
   });
 
   await t.test('the page throws no errors', () => {

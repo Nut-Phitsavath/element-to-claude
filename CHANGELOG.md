@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.0
+
+- Pick the parent: while hovering, ↑ or Alt+scroll up moves the highlight to the containing element, ↓ or Alt+scroll down goes back. Click or Alt+click then uses that level.
+
 ## 0.8.0
 
 - Next.js (Turbopack): exact source lines for Server Components, read from Next's compiled files on disk, and for Client Components, past the React code Next bundles under other names. Before, both fell back to the component-name search.

@@ -16,7 +16,8 @@ Click an element on your localhost page and it becomes an @-mention in the Claud
 3. Picking is already on. Hover to highlight, then click. Claude gets @-mentions of the source line that rendered the element and of the CSS rule that styles it, for example `ProductCard.jsx#8` and `index.css#23`.
 4. To pick again, click **Pick for Claude** at the bottom right, or click inside the page and press **Alt+Shift+X** (Option+Shift+X on a Mac).
 5. **Shift+click** to pick several. **Esc** stops picking.
-6. **Alt+click** opens the code instead of mentioning it. **Alt+Shift+click** opens the CSS rule that styles the element. If several files match, you choose from a list.
+6. Hit a child when you wanted its container? Press **↑** (or hold **Alt** and scroll up) to move the highlight to the parent, **↓** to go back, then click.
+7. **Alt+click** opens the code instead of mentioning it. **Alt+Shift+click** opens the CSS rule that styles the element. If several files match, you choose from a list.
 
 Inside a shared component, the element's own line isn't where its text comes from. The "New" on a product card is written as `{children}` in `Badge.jsx`, but set as `tag="New"` in `App.jsx`. So Alt+click then lists the element and each place its component is used, and a pick also mentions the outermost of those, so Claude can change the text without searching.
 

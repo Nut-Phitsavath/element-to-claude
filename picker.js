@@ -34,7 +34,7 @@
       #toggle[aria-pressed="true"] { background: #1a73e8; border-color: #1a73e8; color: #fff; }
     </style>
     <div id="box"></div><div id="label"></div><div id="toast" role="status"></div>
-    <button id="toggle" type="button" aria-pressed="false" title="Alt+Shift+X also works. Shift+click to pick several. Alt+click opens the code, Alt+Shift+click its CSS.">
+    <button id="toggle" type="button" aria-pressed="false" title="Alt+Shift+X also works. Shift+click to pick several. Alt+click opens the code, Alt+Shift+click its CSS. ↑ or Alt+scroll picks the parent, ↓ goes back.">
       <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M2.5 10v3.5H6"/><path d="M8 8l6 2-2.5 1.5L10 14z" fill="currentColor"/></svg>
       <span id="toggle-text">Pick for Claude</span>
     </button>`;
@@ -226,7 +226,7 @@
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== crosshair).concat(on ? [crosshair] : []);
     report(`picking ${on ? 'on' : 'off'}`);
     if (!on) {
-      current = null;
+      current = hovered = null;
       box.style.display = label.style.display = 'none';
     }
   }
@@ -239,16 +239,42 @@
   };
   for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'dblclick', 'submit']) addEventListener(type, swallow, true);
 
+  // `hovered` is the element under the mouse; `current` can be one of its ancestors after ↑ or Alt+scroll.
+  let hovered = null;
   addEventListener('mousemove', (e) => {
     if (!picking || isOurs(e)) return;
     const el = e.target;
-    if (el instanceof Element && el !== current) highlight(el);
+    // Only a new element under the mouse resets the level, so a small move keeps a chosen parent.
+    if (el instanceof Element && el !== hovered) highlight((hovered = el));
   }, true);
+
+  // up: one level out, stopping at <body>. down: one level back toward the hovered element.
+  function climb(up) {
+    if (!current || !hovered) return;
+    if (up) {
+      if (current.parentElement && current !== document.body) highlight(current.parentElement);
+      return;
+    }
+    for (let n = hovered; n && n !== current; n = n.parentElement) {
+      if (n.parentElement === current) return highlight(n);
+    }
+  }
+
+  // A notch on a mouse wheel is one level; a trackpad sends many small events, so steps are spaced out.
+  let lastClimb = 0;
+  addEventListener('wheel', (e) => {
+    if (!picking || !e.altKey || !current) return;
+    e.preventDefault();
+    if (e.timeStamp - lastClimb < 120) return;
+    lastClimb = e.timeStamp;
+    climb(e.deltaY < 0);
+  }, { capture: true, passive: false });
 
   addEventListener('click', (e) => {
     if (!picking || isOurs(e)) return;
     swallow(e);
-    const el = e.target instanceof Element ? e.target : current;
+    // A level chosen with ↑ or Alt+scroll wins over the element right under the mouse.
+    const el = current && e.target instanceof Node && current.contains(e.target) ? current : e.target instanceof Element ? e.target : current;
     if (!el) return;
     // Alt+Shift+click opens the CSS, so Shift only keeps picking on for plain mentions.
     if (!e.shiftKey || e.altKey) setPicking(false);
@@ -263,6 +289,10 @@
       e.preventDefault();
       e.stopImmediatePropagation();
       setPicking(false);
+    } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && picking && current) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      climb(e.key === 'ArrowUp');
     }
   }, true);
 
