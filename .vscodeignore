@@ -6,3 +6,4 @@ docs/**
 fixtures/**
 .element-picks/**
 .gitignore
+playground-next/**

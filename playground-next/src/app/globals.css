@@ -1,0 +1,9 @@
+body { margin: 0; font: 15px/1.5 system-ui, sans-serif; color: #1f1f1f; background: #fafafa; }
+.page { max-width: 720px; margin: 0 auto; padding: 24px; display: grid; gap: 16px; }
+.grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+.card { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 16px; display: grid; gap: 8px; }
+.price { margin: 0; color: #555; }
+.badge { justify-self: start; font-size: 12px; padding: 2px 8px; border-radius: 99px; background: #1f1f1f; color: #fff; }
+.cart { justify-self: start; font: inherit; padding: 6px 12px; }
+.under, .over { padding: 12px; border: 1px solid #999; }
+.over { background: #fde7c7; }

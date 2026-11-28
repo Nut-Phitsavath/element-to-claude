@@ -32,14 +32,14 @@ With several editor windows open, the pick goes to the one you used last.
 
 | Framework | Mention and Alt+click go to |
 | --- | --- |
-| React 19 (Vite, Next.js with Turbopack) | The JSX line of the element you clicked |
+| React 19 (Vite; Next.js 15+ with Turbopack, Server and Client Components) | The JSX line of the element you clicked |
 | React 18 | The JSX line of the element you clicked |
 | React 19 on Next.js with webpack | The line where the component is declared |
 | Svelte 4 and 5 | The template line of the element you clicked |
 | Vue 3 | The component's `.vue` file |
 | Anything else | No source line. With Include Details on, the HTML, CSS and selector still reach Claude |
 
-The CSS rule is found for plain CSS, Sass and Less files in the project. Tailwind, inline styles and CSS-in-JS are written in the JSX itself, so the source line already covers them.
+The CSS rule is found for plain CSS, Sass and Less files in the project, including the built CSS files Next.js serves, which are mapped back through their source maps. Tailwind, inline styles and CSS-in-JS are written in the JSX itself, so the source line already covers them.
 
 ## How it works
 
@@ -61,7 +61,7 @@ If the Claude panel can't be reached, for example after a Claude Code update cha
 2. Open this folder in VS Code or Cursor and press **F5**. A second window opens on the playground with the extension loaded.
 3. In that window, click **Element to Claude** in the bottom bar and work through the checklist on the page.
 
-Unit tests: `npm test`. End-to-end test: `npm run test:e2e` opens the playground in headless Chrome through the real proxy and picker, clicks elements, and checks each pick down to its JSX line and column. It needs Chrome (or `CHROME_PATH`) and `npm install` in `playground/`, and takes about 6 seconds.
+Unit tests: `npm test`. End-to-end tests: `npm run test:e2e` opens the Vite playground and a Next.js app (`playground-next/`) in headless Chrome through the real proxy and picker, clicks elements, and checks each pick down to its source line. It needs Chrome (or `CHROME_PATH`) and `npm install` in both playground folders, and takes about 30 seconds. A `next dev` you already have running for `playground-next/` is reused.
 
 ## Release it
 

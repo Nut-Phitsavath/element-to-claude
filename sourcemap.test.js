@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
-const { parseFrame, findSourceMap, originalPosition, sourcePath, matchWorkspaceFile } = require('./sourcemap');
+const { parseFrame, parseFrames, findSourceMap, originalPosition, sourcePath, matchWorkspaceFile, positionFromStack, stylesheetSource } = require('./sourcemap');
 
 const VITE_URL = 'http://localhost:7473/src/components/ProductCard.jsx';
 const viteCode = fs.readFileSync(path.join(__dirname, 'fixtures', 'vite-ProductCard.js'), 'utf8');
@@ -92,4 +92,41 @@ test('matchWorkspaceFile returns every file when the path is ambiguous', () => {
 
 test('matchWorkspaceFile is case-insensitive and ignores slash style', () => {
   assert.deepStrictEqual(matchWorkspaceFile('SRC/App.jsx', ['C:\\ws\\src\\app.jsx']), ['C:\\ws\\src\\app.jsx']);
+});
+
+// One-segment maps: line 1, column 1 of the generated file comes from line 1, column 1 of `source`.
+const mapTo = (source) => JSON.stringify({ version: 3, sources: [source], mappings: 'AAAA' });
+const withMap = (name) => `code\n//# sourceMappingURL=${name}.map`;
+
+test('parseFrames reads Server Component frames as files on disk', () => {
+  const stack = 'Error\n    at fakeJSXCallSite (http://localhost:3000/_next/static/chunks/node_modules_next_dist_compiled_x._.js:2093:21)\n    at Badge (about://React/Prerender/D:%5Capp%5C.next%5Cserver%5Cchunk.js?9:119:263)\n    at Home (http://localhost:3000/_next/static/chunks/src_app_page.js:5:7)';
+  assert.deepEqual(parseFrames(stack), [
+    { file: 'D:\\app\\.next\\server\\chunk.js', line: 119, column: 263 },
+    { url: 'http://localhost:3000/_next/static/chunks/src_app_page.js', line: 5, column: 7 },
+  ]);
+  assert.deepEqual(parseFrame(stack), { url: 'http://localhost:3000/_next/static/chunks/src_app_page.js', line: 5, column: 7 });
+});
+
+test('positionFromStack skips frames that map into node_modules, as Next bundles React under other names', async () => {
+  const files = { 'http://localhost:3000/react.js': withMap('react.js'), 'http://localhost:3000/react.js.map': mapTo('node_modules/react/jsx.js'), 'http://localhost:3000/app.js': withMap('app.js'), 'http://localhost:3000/app.js.map': mapTo('src/App.jsx') };
+  const io = { fetchText: async (u) => files[u], readFile: async () => '', canRead: () => false };
+  const stack = 'Error\n    at jsxDEV (http://localhost:3000/react.js:1:1)\n    at App (http://localhost:3000/app.js:1:1)';
+  assert.deepEqual(await positionFromStack(stack, io), { rel: 'src/App.jsx', line: 1, column: 1 });
+});
+
+test('positionFromStack reads a Server Component chunk and its map from disk, only where allowed', async () => {
+  // Keyed by file name, so the test doesn't depend on how this OS spells the folder.
+  const disk = { 'chunk.js': withMap('chunk.js'), 'chunk.js.map': mapTo('turbopack:///[project]/src/Badge.tsx') };
+  const stack = 'Error\n    at Badge (about://React/Server/D:%5Capp%5C.next%5Cchunk.js?1:1:1)';
+  const io = (canRead) => ({ fetchText: async () => '', readFile: async (f) => disk[path.basename(f.replace(/\\/g, '/'))], canRead });
+  assert.deepEqual(await positionFromStack(stack, io(() => true)), { rel: '[project]/src/Badge.tsx', line: 1, column: 1 });
+  assert.equal(await positionFromStack(stack, io(() => false)), null);
+});
+
+test('stylesheetSource maps a rule in built CSS back to its stylesheet', async () => {
+  const files = { 'http://localhost:3000/c.css': '.a { color: red }\n/*# sourceMappingURL=c.css.map */', 'http://localhost:3000/c.css.map': mapTo('turbopack:///[project]/src/app/globals.css') };
+  const io = { fetchText: async (u) => files[u] };
+  assert.equal(await stylesheetSource('http://localhost:3000/c.css', '.a', io), '[project]/src/app/globals.css');
+  assert.equal(await stylesheetSource('http://localhost:3000/c.css', '.missing', io), null);
+  assert.equal(await stylesheetSource('https://evil.example/c.css', '.a', io), null);
 });

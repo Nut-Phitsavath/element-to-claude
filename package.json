@@ -2,7 +2,7 @@
   "name": "element-to-claude",
   "displayName": "Element to Claude",
   "description": "Click any element on your localhost page to @-mention it, with its source line, in the Claude Code panel. Works with React, Vue and Svelte.",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "publisher": "nut-phitsavath",
   "license": "MIT",
   "icon": "icon.png",

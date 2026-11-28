@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const { renderSnapshot, pickFileName, findComponent, isProjectSource, parseSource, oldPicks, findRuleLine } = require('./core');
 const { startProxy, findOpenPorts, isHttps } = require('./proxy');
-const { parseFrame, findSourceMap, originalPosition, sourcePath, matchWorkspaceFile } = require('./sourcemap');
+const { matchWorkspaceFile, positionFromStack, stylesheetSource } = require('./sourcemap');
 const { createHandler } = require('./server');
 
 const BASE_PORT = 5199;
@@ -70,23 +70,18 @@ function cachedFetch() {
   };
 }
 
-// React 19: where the element's JSX ran, from its creation stack and the dev server's source map.
-async function positionFromStack(stack, get = fetchText) {
-  const frame = parseFrame(stack);
-  if (!frame) return null;
-  const found = findSourceMap(await get(frame.url), frame.url);
-  if (!found) return null;
-  const map = found.map || JSON.parse(await get(found.url));
-  const pos = originalPosition(map, frame.line, frame.column);
-  if (!pos) return null;
-  return { rel: sourcePath(pos.source, pos.sourceRoot, found.url || frame.url), line: pos.line, column: pos.column };
+// Server Component frames name a file on disk, and the page chooses that name: only Next's build output inside an open folder is read.
+function canRead(file) {
+  const full = path.resolve(file);
+  return /[\\/]\.next[\\/]/.test(full) && /\.(js|map)$/.test(full) && !!vscode.workspace.getWorkspaceFolder(vscode.Uri.file(full));
 }
+const io = (get = fetchText) => ({ fetchText: get, readFile: (f) => fs.promises.readFile(path.resolve(f), 'utf8'), canRead });
 
 // The picked element's file and line in the workspace. null means fall back to the component-name search.
 // A file without a line (Vue) comes back with line null.
 async function resolveSource(pick, ask) {
   try {
-    let pos = await positionFromStack(pick.stack);
+    let pos = await positionFromStack(pick.stack, io());
     if (!pos) {
       // React 18, Vue and Svelte say where the element came from directly.
       const s = parseSource(pick.source);
@@ -109,7 +104,7 @@ async function resolveChain(pick) {
   const chain = [];
   for (const owner of pick.owners) {
     try {
-      const pos = await positionFromStack(owner.stack, get);
+      const pos = await positionFromStack(owner.stack, io(get));
       const file = pos && (await findWorkspaceFile(pos.rel, false));
       if (file && file !== CANCELLED) chain.push({ file, line: pos.line, column: pos.column, name: owner.name });
     } catch (err) {
@@ -121,10 +116,14 @@ async function resolveChain(pick) {
 
 // The stylesheet line of the first rule the page says styles this element, if it is in the project as written.
 // Tailwind, CSS modules and CSS-in-JS produce selectors the source doesn't contain, so they find nothing here.
+// A rule's file is Vite's path for the stylesheet, or the URL of a built CSS file (Next), mapped back through its source map.
 async function resolveRule(pick, ask) {
+  const get = cachedFetch();
   for (const rule of pick.rules) {
     try {
-      const file = await findWorkspaceFile(rule.file.replace(/\\/g, '/').replace(/\?.*$/, ''), ask);
+      const built = /^https?:/i.test(rule.file);
+      const rel = built ? (await stylesheetSource(rule.file, rule.selector, io(get))) || new URL(rule.file).pathname : rule.file;
+      const file = await findWorkspaceFile(rel.replace(/\\/g, '/').replace(/\?.*$/, ''), ask);
       if (file === CANCELLED) return CANCELLED;
       if (!file) continue;
       const line = findRuleLine(await fs.promises.readFile(file, 'utf8'), rule.selector);

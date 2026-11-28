@@ -1,16 +1,30 @@
 // Turns React 19's element creation stack into a file and line in the workspace.
 // Pure logic, no vscode import, so sourcemap.test.js runs under plain node.
-const { isAllowedOrigin } = require('./core');
+const { pathToFileURL, fileURLToPath } = require('url');
+const { isAllowedOrigin, findRuleLine } = require('./core');
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
-// The first frame after React's own (node_modules) frames is the JSX call in the app.
-// shortcut: only http frames, so Next.js webpack-internal:// frames fall back to the name search; add eval source maps if users ask.
-function parseFrame(stack) {
-  if (typeof stack !== 'string') return null;
+// Every frame that could be the app's JSX, in stack order. http frames are modules the dev server serves.
+// about://React/<env>/<path>?n frames are Server Components: the path is their compiled chunk on disk.
+// Chunks named node_modules_* (Turbopack) or under /node_modules/ are skipped; React bundled under other names is
+// caught later, because callers keep the first frame that maps into the project.
+// shortcut: Next.js webpack-internal:// frames are not read, so webpack mode falls back to the name search; add eval source maps if users ask.
+function parseFrames(stack) {
+  if (typeof stack !== 'string') return [];
+  const frames = [];
   for (const line of stack.split('\n').slice(1)) {
+    const server = line.match(/about:\/\/React\/[^/]+\/([^?\s()]+)(?:\?\d+)?:(\d+):(\d+)\)?\s*$/);
+    if (server) {
+      try {
+        frames.push({ file: decodeURIComponent(server[1]), line: Number(server[2]), column: Number(server[3]) });
+      } catch {
+        // A malformed escape: not a frame we can read.
+      }
+      continue;
+    }
     const m = line.match(/(https?:\/\/[^\s()]+):(\d+):(\d+)\)?\s*$/);
-    if (!m || m[1].includes('/node_modules/')) continue;
+    if (!m || /\/node_modules[/_]/.test(m[1])) continue;
     let origin;
     try {
       origin = new URL(m[1]).origin;
@@ -18,14 +32,21 @@ function parseFrame(stack) {
       continue;
     }
     if (!isAllowedOrigin(origin)) continue;
-    return { url: m[1], line: Number(m[2]), column: Number(m[3]) };
+    frames.push({ url: m[1], line: Number(m[2]), column: Number(m[3]) });
   }
-  return null;
+  return frames;
+}
+
+const parseFrame = (stack) => parseFrames(stack).find((f) => f.url) || null;
+
+// The last sourceMappingURL in JavaScript (//# ...) or CSS (/*# ... */).
+function sourceMapRef(code) {
+  const refs = [...String(code).matchAll(/(?:\/\/|\/\*)[#@] sourceMappingURL=([^\s*]+)/g)];
+  return refs.length ? refs[refs.length - 1][1] : null;
 }
 
 function findSourceMap(code, moduleUrl) {
-  const refs = [...String(code).matchAll(/\/\/[#@] sourceMappingURL=(\S+)/g)];
-  const ref = refs.length && refs[refs.length - 1][1];
+  const ref = sourceMapRef(code);
   if (!ref) return null;
   try {
     if (ref.startsWith('data:')) {
@@ -125,4 +146,56 @@ function matchWorkspaceFile(srcPath, files) {
   return [];
 }
 
-module.exports = { parseFrame, findSourceMap, originalPosition, sourcePath, matchWorkspaceFile };
+function mapped(map, frame, mapUrl) {
+  const pos = originalPosition(map, frame.line, frame.column);
+  return pos && { rel: sourcePath(pos.source, pos.sourceRoot, mapUrl), line: pos.line, column: pos.column };
+}
+
+async function positionOverHttp(frame, { fetchText }) {
+  const found = findSourceMap(await fetchText(frame.url), frame.url);
+  if (!found) return null;
+  const map = found.map || JSON.parse(await fetchText(found.url));
+  return mapped(map, frame, found.url || frame.url);
+}
+
+// The path comes from the page, so canRead decides what may be opened (the extension allows only .next inside an open folder).
+async function positionOnDisk(frame, { readFile, canRead }) {
+  if (!canRead(frame.file)) return null;
+  const code = await readFile(frame.file);
+  const ref = sourceMapRef(code);
+  const base = pathToFileURL(frame.file).href;
+  if (ref && ref.startsWith('data:')) {
+    const found = findSourceMap(code, base);
+    return found && mapped(found.map, frame, base);
+  }
+  const mapFile = ref ? fileURLToPath(new URL(ref, base)) : `${frame.file}.map`;
+  if (!canRead(mapFile)) return null;
+  return mapped(JSON.parse(await readFile(mapFile)), frame, pathToFileURL(mapFile).href);
+}
+
+// Where the element's JSX ran, as { rel, line, column }. React's own frames come first, and bundlers can hide them in
+// chunks without node_modules in the name, so each frame is mapped in turn until one lands outside node_modules.
+async function positionFromStack(stack, io) {
+  for (const frame of parseFrames(stack).slice(0, 6)) {
+    try {
+      const pos = frame.file ? await positionOnDisk(frame, io) : await positionOverHttp(frame, io);
+      if (pos && !/(^|\/)node_modules\//.test(pos.rel)) return pos;
+    } catch {
+      // An unreadable module or map: try the next frame.
+    }
+  }
+  return null;
+}
+
+// Next and other bundlers serve CSS as built files: the rule's line in the built file maps back to the stylesheet it came from.
+async function stylesheetSource(url, selector, { fetchText }) {
+  if (!isAllowedOrigin(new URL(url).origin)) return null;
+  const css = await fetchText(url);
+  const line = findRuleLine(css, selector);
+  const found = line && findSourceMap(css, url);
+  if (!found) return null;
+  const pos = originalPosition(found.map || JSON.parse(await fetchText(found.url)), line, 1);
+  return pos && sourcePath(pos.source, pos.sourceRoot, found.url || url);
+}
+
+module.exports = { parseFrame, parseFrames, findSourceMap, originalPosition, sourcePath, matchWorkspaceFile, positionFromStack, stylesheetSource };

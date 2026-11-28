@@ -7,12 +7,13 @@ const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
+const net = require('net');
 const { pathToFileURL } = require('url');
 const { startProxy } = require('./proxy');
 const { findRuleLine } = require('./core');
 const { createHandler } = require('./server');
-const { parseFrame, findSourceMap, originalPosition, sourcePath } = require('./sourcemap');
+const { positionFromStack, stylesheetSource } = require('./sourcemap');
 
 const PLAYGROUND = path.join(__dirname, 'playground');
 const VITE = path.join(PLAYGROUND, 'node_modules/vite/dist/node/index.js');
@@ -24,6 +25,9 @@ const CHROME = [
   '/usr/bin/chromium',
 ].find((p) => p && fs.existsSync(p));
 const skip = !CHROME ? 'Chrome not found, set CHROME_PATH' : !fs.existsSync(VITE) ? 'run npm install in playground/' : false;
+const NEXT_APP = path.join(__dirname, 'playground-next');
+const NEXT_BIN = path.join(NEXT_APP, 'node_modules/next/dist/bin/next');
+const skipNext = !CHROME ? 'Chrome not found, set CHROME_PATH' : !fs.existsSync(NEXT_BIN) ? 'run npm install in playground-next/' : false;
 
 // CDP modifier bits.
 const ALT = 1;
@@ -32,29 +36,21 @@ const SHIFT = 8;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // The line and 1-based column where `needle` starts in a playground source file.
-function lineOf(file, needle) {
-  const lines = fs.readFileSync(path.join(PLAYGROUND, file), 'utf8').split('\n');
+function lineOf(file, needle, root = PLAYGROUND) {
+  const lines = fs.readFileSync(path.join(root, file), 'utf8').split('\n');
   const line = lines.findIndex((l) => l.includes(needle));
   return { line: line + 1, column: lines[line].indexOf(needle) + 1 };
 }
 
-// Same steps as positionFromStack in extension.js: creation stack -> dev server source map -> source line.
-async function sourceOf(pick) {
-  const frame = parseFrame(pick.stack);
-  const found = findSourceMap(await (await fetch(frame.url)).text(), frame.url);
-  const map = found.map || (await (await fetch(found.url)).json());
-  const pos = originalPosition(map, frame.line, frame.column);
-  return { file: sourcePath(pos.source, pos.sourceRoot, found.url || frame.url), line: pos.line, column: pos.column };
+// The same lookup the extension does: creation stack -> source map (over http, or on disk for Server Components) -> source line.
+async function sourceOf({ stack }) {
+  const io = { fetchText: async (u) => (await fetch(u)).text(), readFile: (f) => fs.promises.readFile(f, 'utf8'), canRead: (f) => /[\\/]\.next[\\/]/.test(f) };
+  const pos = await positionFromStack(stack, io);
+  return pos && { file: pos.rel, line: pos.line, column: pos.column };
 }
 
-test('picking in a real browser', { skip, timeout: 120000 }, async (t) => {
-  // Dev server, in-process so Vite's one-server-per-project lock doesn't trip over a running `npm run dev`.
-  const { createServer } = await import(pathToFileURL(VITE).href);
-  const vite = await createServer({ root: PLAYGROUND, configFile: path.join(PLAYGROUND, 'vite.config.js'), logLevel: 'silent', server: { port: 0, strictPort: false } });
-  await vite.listen();
-  t.after(() => vite.close());
-  const devPort = vite.httpServer.address().port;
-
+// The extension endpoint, the proxy in front of devPort, and headless Chrome on the proxied page, with helpers to drive it.
+async function harness(t, devPort) {
   // The extension's endpoint, recording picks.
   const picks = [];
   const handle = createHandler({
@@ -130,7 +126,8 @@ test('picking in a real browser', { skip, timeout: 120000 }, async (t) => {
     if (fresh) await evaluate('sessionStorage.clear()').catch(() => {});
     await cdp('Page.navigate', { url: pageUrl });
     await until(() => ui('true'), 'the picker to load');
-    await until(() => evaluate("!!document.querySelector('.card')"), 'React to render');
+    // Server-rendered HTML (Next) shows before React hydrates it, and the picker needs React's data on the element.
+    await until(() => evaluate("(() => { const c = document.querySelector('.card'); return !!c && Object.keys(c).some((k) => k.startsWith('__reactFiber$')); })()"), 'React to render', 20000);
   };
   // Scrolls the element into view and clicks its middle like a mouse would.
   const click = async (selector, modifiers = 0) => {
@@ -147,6 +144,17 @@ test('picking in a real browser', { skip, timeout: 120000 }, async (t) => {
   await cdp('Page.navigate', { url: pageUrl });
   await until(() => evaluate("!!document.querySelector('.card')"), 'the first load');
   await sleep(2000);
+  return { picks, errors, evaluate, until, ui, picking, open, click, key, nextPicks };
+}
+
+test('picking in a real browser', { skip, timeout: 120000 }, async (t) => {
+  // Dev server, in-process so Vite's one-server-per-project lock doesn't trip over a running `npm run dev`.
+  const { createServer } = await import(pathToFileURL(VITE).href);
+  const vite = await createServer({ root: PLAYGROUND, configFile: path.join(PLAYGROUND, 'vite.config.js'), logLevel: 'silent', server: { port: 0, strictPort: false } });
+  await vite.listen();
+  t.after(() => vite.close());
+  const devPort = vite.httpServer.address().port;
+  const { picks, errors, evaluate, until, ui, picking, open, click, key, nextPicks } = await harness(t, devPort);
 
   await t.test('the picker is on when the page first opens', async () => {
     await open();
@@ -260,6 +268,83 @@ test('picking in a real browser', { skip, timeout: 120000 }, async (t) => {
     await key('Escape', 'Escape', 27);
     await open({ fresh: false });
     assert.equal(await picking(), false);
+  });
+
+  await t.test('the page throws no errors', () => {
+    assert.deepEqual(errors, []);
+  });
+});
+
+const freePort = () =>
+  new Promise((resolve) => {
+    const s = net.createServer().listen(0, '127.0.0.1', () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+  });
+
+// next dev starts worker processes, so the whole tree has to go.
+function killTree(child) {
+  if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F']);
+  else process.kill(-child.pid, 'SIGKILL');
+}
+
+// Next renders Server Components from compiled chunks on disk, bundles React under other chunk names,
+// and serves CSS as built files: each of those has its own check here.
+test('picking in a real Next.js app', { skip: skipNext, timeout: 240000 }, async (t) => {
+  let devPort = await freePort();
+  const next = spawn(process.execPath, [NEXT_BIN, 'dev', '-p', String(devPort)], { cwd: NEXT_APP, detached: process.platform !== 'win32' });
+  let out = '';
+  next.stdout.on('data', (d) => (out += d));
+  next.stderr.on('data', (d) => (out += d));
+  t.after(() => killTree(next));
+  // The first compile can take a while.
+  for (const end = Date.now() + 120000; ; await sleep(500)) {
+    if (next.exitCode !== null) {
+      // Next allows one dev server per project: reuse the one the user already has running.
+      const running = /already running[\s\S]*?localhost:(\d+)/.exec(out);
+      if (!running) throw new Error(`next dev exited:\n${out}`);
+      devPort = Number(running[1]);
+    }
+    if (await fetch(`http://localhost:${devPort}/`).then((r) => r.ok, () => false)) break;
+    if (Date.now() > end) throw new Error(`next dev did not answer:\n${out}`);
+  }
+
+  const { errors, open, click, nextPicks } = await harness(t, devPort);
+  const at = (pos, file, needle) => {
+    assert.ok(pos, `no position for ${file}`);
+    assert.ok(pos.file.replace(/\\/g, '/').endsWith(file), `${pos.file} is not ${file}`);
+    assert.equal(pos.line, lineOf(file, needle, NEXT_APP).line, `${file} line`);
+  };
+
+  await t.test('a Server Component element and its call sites map to the project, not into React', async () => {
+    await open();
+    await click('.grid > :nth-child(1) .badge');
+    const [{ pick }] = await nextPicks(1);
+    at(await sourceOf(pick), 'src/components/Badge.tsx', '<span');
+    assert.deepEqual(pick.owners.map((o) => o.name), ['Badge', 'ProductCard']);
+    at(await sourceOf(pick.owners[0]), 'src/components/ProductCard.tsx', '<Badge>');
+    at(await sourceOf(pick.owners[1]), 'src/app/page.tsx', '<ProductCard name="Iced latte"');
+  });
+
+  await t.test('a Client Component element maps past the React runtime Next bundles with it', async () => {
+    await open();
+    await click('.cart');
+    const [{ pick }] = await nextPicks(1);
+    at(await sourceOf(pick), 'src/components/CartButton.tsx', '<button');
+    assert.equal(pick.owners[0].name, 'CartButton');
+    at(await sourceOf(pick.owners[0]), 'src/app/page.tsx', '<CartButton');
+  });
+
+  await t.test("a rule in Next's built CSS maps back to globals.css", async () => {
+    await open();
+    await click('.over');
+    const [{ pick }] = await nextPicks(1);
+    assert.equal(pick.rules[0].selector, '.over');
+    const rel = await stylesheetSource(pick.rules[0].file, '.over', { fetchText: async (u) => (await fetch(u)).text() });
+    assert.ok(rel && rel.endsWith('src/app/globals.css'), `${rel} is not globals.css`);
+    const css = fs.readFileSync(path.join(NEXT_APP, 'src/app/globals.css'), 'utf8');
+    assert.equal(findRuleLine(css, '.over'), lineOf('src/app/globals.css', '.over { background', NEXT_APP).line);
   });
 
   await t.test('the page throws no errors', () => {

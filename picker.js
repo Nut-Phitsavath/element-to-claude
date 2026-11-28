@@ -137,7 +137,7 @@
   }
 
   // Stylesheet rules that match this element: ones naming its own class or id first, then the latest in the page first.
-  // Vite tags each dev stylesheet with its file; other sheets give their URL path.
+  // Vite tags each dev stylesheet with its file; other sheets give their URL, which the extension maps through its source map.
   function cssRules(el) {
     const own = [...el.classList].map((c) => `.${CSS.escape(c)}`).concat(el.id ? [`#${CSS.escape(el.id)}`] : []);
     const direct = (selector) => selector.split(',').some((s) => s.trim().split(/[\s>+~]+/).pop().split(/(?=[.#:[])/).some((t) => own.includes(t)));
@@ -158,7 +158,7 @@
       }
     };
     for (const sheet of document.styleSheets) {
-      const file = sheet.ownerNode?.dataset?.viteDevId || (sheet.href ? new URL(sheet.href).pathname : '');
+      const file = sheet.ownerNode?.dataset?.viteDevId || sheet.href || '';
       if (!file) continue;
       try {
         walk(sheet.cssRules, file);

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.0
+
+- Next.js (Turbopack): exact source lines for Server Components, read from Next's compiled files on disk, and for Client Components, past the React code Next bundles under other names. Before, both fell back to the component-name search.
+- Next.js CSS: a rule in the built CSS file is mapped back to `globals.css` (or whichever stylesheet it came from).
+
 ## 0.7.0
 
 - Alt+click inside a shared component lists where it is used, so the badge's "New" leads to `tag="New"` in `App.jsx`, not only to `Badge.jsx`. React 19.
