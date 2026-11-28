@@ -62,6 +62,7 @@
   },
   "scripts": {
     "test": "node --test core.test.js proxy.test.js sourcemap.test.js server.test.js",
+    "test:e2e": "node --test e2e.test.js",
     "package": "npx @vscode/vsce package",
     "publish:vscode": "npx @vscode/vsce publish",
     "publish:openvsx": "npx ovsx publish"

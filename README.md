@@ -57,7 +57,7 @@ If the Claude panel can't be reached, for example after a Claude Code update cha
 2. Open this folder in VS Code or Cursor and press **F5**. A second window opens on the playground with the extension loaded.
 3. In that window, click **Element to Claude** in the bottom bar and work through the checklist on the page.
 
-Unit tests: `npm test`.
+Unit tests: `npm test`. End-to-end test: `npm run test:e2e` opens the playground in headless Chrome through the real proxy and picker, clicks elements, and checks each pick down to its JSX line and column. It needs Chrome (or `CHROME_PATH`) and `npm install` in `playground/`, and takes about 6 seconds.
 
 ## Release it
 
